@@ -262,13 +262,34 @@ static const IgnisNote kSeqTarget[] = {{880, 55}, {1175, 95}, {0, 0}};
 static const IgnisNote kSeqFault[]  = {{440, 110}, {0, 40}, {880, 110}, {0, 40}, {440, 130}, {0, 0}};
 static const IgnisNote kSeqOff[]    = {{784, 70}, {587, 70}, {392, 130}, {0, 0}};
 
-static const IgnisNote *s_sfxSeq  = nullptr;
-static uint8_t          s_sfxIdx  = 0;
-static TickType_t       s_sfxNext = 0;
+enum IgnisLightState : uint8_t {
+  IGNIS_LS_STEADY    = 0,
+  IGNIS_LS_READY_HOT = 1,
+  IGNIS_LS_HEATING   = 2,
+  IGNIS_LS_SLEEP     = 3,
+  IGNIS_LS_NOTIP     = 4,
+  IGNIS_LS_FAULT     = 5,
+};
+
+static const IgnisNote *s_sfxSeq        = nullptr;
+static uint8_t          s_sfxIdx        = 0;
+static TickType_t       s_sfxNext       = 0;
+static IgnisSound       s_sfxCurrent    = IGNIS_SFX_NONE;
+static uint8_t          s_lightState    = IGNIS_LS_STEADY;
+static TickType_t       s_ledPulseUntil = 0;
+
+void ignisPulseLed(uint16_t ms) {
+  if (ignisSoftOffActive || s_shuttingDown) return;
+  s_ledPulseUntil = xTaskGetTickCount() + (TickType_t)((ms * TICKS_SECOND) / 1000U);
+}
 
 void ignisPlaySound(IgnisSound sfx) {
+  if (sfx != IGNIS_SFX_OFF) {
+    ignisPulseLed(sfx == IGNIS_SFX_CLICK ? 55 : 80);
+  }
   if (!getSettingValue(SettingsOptions::BuzzerEnabled)) {
-    s_sfxSeq = nullptr;
+    s_sfxSeq     = nullptr;
+    s_sfxCurrent = IGNIS_SFX_NONE;
     setBuzzerTone(0);
     return;
   }
@@ -283,15 +304,17 @@ void ignisPlaySound(IgnisSound sfx) {
   case IGNIS_SFX_OFF: s_sfxSeq = kSeqOff; break;
   default: return;
   }
-  s_sfxIdx  = 0;
-  s_sfxNext = xTaskGetTickCount() + (TickType_t)((s_sfxSeq[0].ms * TICKS_SECOND) / 1000U);
+  s_sfxCurrent = sfx;
+  s_sfxIdx     = 0;
+  s_sfxNext    = xTaskGetTickCount() + (TickType_t)((s_sfxSeq[0].ms * TICKS_SECOND) / 1000U);
   setBuzzerTone(s_sfxSeq[0].hz);
 }
 
 void ignisUpdateBuzzer(void) {
   if (!s_sfxSeq) return;
   if (!getSettingValue(SettingsOptions::BuzzerEnabled)) {
-    s_sfxSeq = nullptr;
+    s_sfxSeq     = nullptr;
+    s_sfxCurrent = IGNIS_SFX_NONE;
     setBuzzerTone(0);
     return;
   }
@@ -299,21 +322,95 @@ void ignisUpdateBuzzer(void) {
   if ((int32_t)(now - s_sfxNext) < 0) return;
   s_sfxIdx++;
   if (s_sfxSeq[s_sfxIdx].hz == 0 && s_sfxSeq[s_sfxIdx].ms == 0) {
-    s_sfxSeq = nullptr;
+    s_sfxSeq     = nullptr;
+    s_sfxCurrent = IGNIS_SFX_NONE;
     setBuzzerTone(0);
     return;
+  }
+  if (s_sfxSeq[s_sfxIdx].hz != 0 && s_sfxCurrent != IGNIS_SFX_OFF && s_sfxCurrent != IGNIS_SFX_FAULT) {
+    ignisPulseLed(60);
   }
   setBuzzerTone(s_sfxSeq[s_sfxIdx].hz);
   s_sfxNext = now + (TickType_t)((s_sfxSeq[s_sfxIdx].ms * TICKS_SECOND) / 1000U);
 }
 
 void ignisPlayBootJingle(void) {
-  if (!getSettingValue(SettingsOptions::BuzzerEnabled)) return;
+  static const uint8_t kBootRamp[4] = {3, 5, 8, 10};
+  const bool           sndOn        = getSettingValue(SettingsOptions::BuzzerEnabled) != 0;
+  const bool           animOn       = ignisIsAnimOn();
+  if (!sndOn && !animOn) return;
   for (uint8_t i = 0; kSeqBoot[i].ms != 0; ++i) {
-    setBuzzerTone(kSeqBoot[i].hz);
+    if (sndOn) setBuzzerTone(kSeqBoot[i].hz);
+    if (animOn && i < 4) {
+      hs02OverrideButtonLight(kBootRamp[i]);
+      setStatusLED((i & 1) == 0 ? LED_HOT : LED_OFF);
+    }
     vTaskDelay((kSeqBoot[i].ms * TICKS_SECOND) / 1000U);
   }
   setBuzzerTone(0);
+  setStatusLED(LED_OFF);
+  hs02OverrideButtonLight(0xFF);
+}
+
+static uint8_t triWave(uint32_t ms, uint32_t period, uint8_t lo, uint8_t hi) {
+  if (hi <= lo || period < 2) return lo;
+  const uint32_t half = period / 2;
+  const uint32_t p    = ms % period;
+  const uint32_t num  = (p < half) ? p : (period - p);
+  return (uint8_t)(lo + (uint32_t)(hi - lo) * num / half);
+}
+
+void ignisUpdateButtonLights(void) {
+  if (ignisSoftOffActive) {
+    hs02OverrideButtonLight(0);
+    setStatusLED(LED_OFF);
+    return;
+  }
+  const uint16_t rawBase = getSettingValue(SettingsOptions::ButtonLight);
+  const uint8_t  base    = rawBase > 10 ? 10 : (uint8_t)rawBase;
+  const TickType_t now   = xTaskGetTickCount();
+
+  if (s_shuttingDown) {
+    const uint32_t elapsed = (uint32_t)((uint32_t)(now - s_shutdownStart) * 1000U / TICKS_SECOND);
+    const uint8_t  fade    = elapsed >= 1300 ? 0 : (uint8_t)((uint32_t)base * (1300U - elapsed) / 1300U);
+    hs02OverrideButtonLight(fade);
+    if (elapsed >= 720) setStatusLED(LED_OFF);
+    return;
+  }
+
+  uint8_t target = base;
+  if (s_sfxSeq && s_sfxCurrent == IGNIS_SFX_FAULT) {
+    target = (s_sfxSeq[s_sfxIdx].hz != 0) ? 10 : 1;
+  } else if (s_ledPulseUntil != 0 && (int32_t)(now - s_ledPulseUntil) < 0) {
+    target = (base >= 7) ? (uint8_t)(base - 4) : (uint8_t)((base + 5 > 10) ? 10 : base + 5);
+  } else if (ignisIsAnimOn() && base > 0) {
+    const uint32_t nowMs = (uint32_t)((uint64_t)now * 1000U / TICKS_SECOND);
+    switch (s_lightState) {
+    case IGNIS_LS_HEATING: {
+      const uint8_t lo = (uint8_t)(base / 3 > 0 ? base / 3 : 1);
+      target = triWave(nowMs, 1600, lo, base);
+      break;
+    }
+    case IGNIS_LS_READY_HOT: {
+      const uint8_t lo = (uint8_t)(base > 2 ? base - 2 : 1);
+      target = triWave(nowMs, 2600, lo, base);
+      break;
+    }
+    case IGNIS_LS_SLEEP:
+      target = triWave(nowMs, 3200, 0, base < 3 ? base : 3);
+      break;
+    case IGNIS_LS_NOTIP:
+      target = base < 3 ? base : 3;
+      break;
+    case IGNIS_LS_FAULT:
+      target = triWave(nowMs, 900, 1, 10);
+      break;
+    default:
+      target = base;
+      break;
+    }
+  }
+  hs02OverrideButtonLight(target);
 }
 
 // ---------------------------------------------------------------------------
@@ -733,7 +830,7 @@ void ignisStepVoltage(bool up) {
   ignisSetCh224Voltage(v);
   setSettingValue(SettingsOptions::PowerLimit, autoW);
   ignisShowVoltageOverlay(v, autoW);
-  ignisFlashButtonLed();
+  ignisPulseLed(80);
   ignisPlaySound(IGNIS_SFX_STEP);
   saveSettings();
 }
@@ -746,7 +843,7 @@ void ignisStepPowerLimit(bool up) {
   if (next > 100) next = 100;
   setSettingValue(SettingsOptions::PowerLimit, (uint16_t)next);
   ignisShowPowerOverlay((uint16_t)next);
-  ignisFlashButtonLed();
+  ignisPulseLed(80);
   ignisPlaySound(IGNIS_SFX_STEP);
 }
 
@@ -828,9 +925,9 @@ void ignisEnterSoftOff(void) {
   setTipPWM(0, false);
   ignisKeysLocked = false;
   s_overlay       = IGNIS_OV_NONE;
+  s_ledPulseUntil = 0;
   s_shuttingDown  = true;
   s_shutdownStart = xTaskGetTickCount();
-  hs02OverrideButtonLight(0);
   ignisPlaySound(IGNIS_SFX_OFF);
 }
 
@@ -838,6 +935,7 @@ void ignisWakeFromSoftOff(void) {
   if (!ignisSoftOffActive && !s_shuttingDown) return;
   ignisSoftOffActive = false;
   s_shuttingDown     = false;
+  s_ledPulseUntil    = 0;
   hs02OverrideButtonLight(0xFF);
   Display::setBrightness(getSettingValue(SettingsOptions::DisplayBrightness));
   ignisPlaySound(IGNIS_SFX_START);
@@ -851,6 +949,8 @@ static void drawShutdownAnim(void) {
     ignisSoftOffActive = true;
     Display::clearScreenColor();
     Display::setBrightness(0);
+    hs02OverrideButtonLight(0);
+    setStatusLED(LED_OFF);
     return;
   }
   Display::setColorPalette(kBootPalette);
@@ -897,6 +997,7 @@ void ignisDrawIdleScreen(TemperatureType_t tipTemp) {
   }
 
   if (ignisFaultLatched) {
+    s_lightState = IGNIS_LS_FAULT;
     Display::setColorPalette(kFaultPalette);
     drawHeaderFrame(tr3("FAULT!", "ЗАЩИТА!", "ЗАХИСТ!"), kAccent);
     drawVoltageTop();
@@ -906,6 +1007,7 @@ void ignisDrawIdleScreen(TemperatureType_t tipTemp) {
   }
 
   if (isTipDisconnected()) {
+    s_lightState = IGNIS_LS_NOTIP;
     drawNoTipScreen();
     return;
   }
@@ -914,6 +1016,7 @@ void ignisDrawIdleScreen(TemperatureType_t tipTemp) {
   const TemperatureType_t disp = useF ? TipThermoModel::getTipInF() : tipTemp;
   const IgnisPaletteSet  &th   = curTheme();
   const bool              hot  = (tipTemp >= 55);
+  s_lightState = hot ? IGNIS_LS_READY_HOT : IGNIS_LS_STEADY;
 
   if (ignisWaitOkActive) {
     Display::setColorPalette(th.heat);
@@ -952,6 +1055,7 @@ void ignisDrawSolderingScreen(bool boostModeOn) {
   const int32_t           err     = (int32_t)tgtTemp - (int32_t)curTemp;
   const bool              atTgt   = (err <= 4 && err >= -4);
   const uint32_t          x10W    = x10WattHistory.average();
+  s_lightState = (boostModeOn || !atTgt) ? IGNIS_LS_HEATING : IGNIS_LS_STEADY;
 
   if (boostModeOn) {
     Display::setColorPalette(th.boost);
@@ -982,6 +1086,7 @@ void ignisDrawSolderingScreen(bool boostModeOn) {
 void ignisDrawSleepScreen(TemperatureType_t tipTemp) {
   s_lastWasMenuTop = false;
   s_lastHadBar     = false;
+  s_lightState     = IGNIS_LS_SLEEP;
   Display::setColorPalette(curTheme().sleep);
   drawHeaderFrame(tr3("SLEEP", "СОН", "СОН"), kAccent);
   drawVoltageTop();
@@ -1360,11 +1465,12 @@ static void adjustItem(uint8_t gid, int8_t dir) {
   case 28: setSettingValue(SettingsOptions::TemperatureInF, getSettingValue(SettingsOptions::TemperatureInF) ? 0 : 1); break;
   default: break;
   }
-  ignisFlashButtonLed();
+  ignisPulseLed(55);
   if (gid != 5) ignisPlaySound(IGNIS_SFX_CLICK);
 }
 
 static void drawMenuFrame(void) {
+  s_lightState = IGNIS_LS_STEADY;
   const IgnisPaletteSet &th = curTheme();
   Display::setColorPalette(s_editing ? th.edit : th.menu);
   drawRoundedFrame(1, 1, 158, 78, kMuted);

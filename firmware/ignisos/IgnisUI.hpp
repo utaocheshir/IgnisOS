@@ -73,6 +73,10 @@ void ignisPlaySound(IgnisSound sfx);
 void ignisUpdateBuzzer(void);
 void ignisPlayBootJingle(void);
 
+// Calm, non-disco button lighting (LED1 PWM 0..10 + LED2 status)
+void ignisPulseLed(uint16_t ms);
+void ignisUpdateButtonLights(void);
+
 // Transient modal overlays (centered cards over Ready / Heating)
 void ignisShowVoltageOverlay(uint8_t volts, uint16_t autoWatts);
 void ignisShowPowerOverlay(uint16_t watts);

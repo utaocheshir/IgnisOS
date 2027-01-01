@@ -298,6 +298,45 @@ def patch_gui_thread(fw_root: pathlib.Path) -> None:
 #endif""",
         "ignisUpdateBuzzer();",
     )
+    replace_once(
+        gt,
+        """    if (currentOperatingMode != OperatingMode::Soldering && currentOperatingMode != OperatingMode::SolderingProfile && currentOperatingMode != OperatingMode::Hs02Maze) {
+      // Not in soldering mode, so set this based on temp (the first-person game drives the LED itself)
+      if (tipTemp > 55) {
+        setStatusLED(LED_COOLING_STILL_HOT);
+      } else {
+        setStatusLED(LED_STANDBY);
+      }
+    }""",
+        """    if (currentOperatingMode != OperatingMode::Soldering && currentOperatingMode != OperatingMode::SolderingProfile && currentOperatingMode != OperatingMode::Hs02Maze) {
+      // IgnisOS v0.2: keep OK status LED completely off during Soft OFF
+#if defined(LCD_160x80) && defined(HS02_THEME_CARD)
+      if (ignisSoftOffActive) {
+        setStatusLED(LED_OFF);
+      } else
+#endif
+      if (tipTemp > 55) {
+        setStatusLED(LED_COOLING_STILL_HOT);
+      } else {
+        setStatusLED(LED_STANDBY);
+      }
+    }""",
+        "if (ignisSoftOffActive) {\n        setStatusLED(LED_OFF);",
+    )
+    replace_once(
+        gt,
+        """  if (currentOperatingMode != OperatingMode::Hs02Maze) {
+    hs02OverrideButtonLight(0xFF); // only that game flashes the button light
+  }""",
+        """#if defined(LCD_160x80) && defined(HS02_THEME_CARD)
+  ignisUpdateButtonLights(); // IgnisOS v0.2: calm breathing, cue wink, and Soft OFF blackout
+#else
+  if (currentOperatingMode != OperatingMode::Hs02Maze) {
+    hs02OverrideButtonLight(0xFF); // only that game flashes the button light
+  }
+#endif""",
+        "ignisUpdateButtonLights();",
+    )
 
 
 def patch_draw_home_gauge(fw_root: pathlib.Path) -> None:
@@ -427,9 +466,11 @@ void ignisSetCh224Voltage(uint8_t volts) {
         """  if (phase < buttonLightLevel) {
     GPIO_SetBits(LED_Port, LED1_Pin);""",
         """  uint8_t activeLevel = buttonLightLevel;
-  if (ignisFlashTicks != 0) {
+  if (buttonLightOverride != 0 && ignisFlashTicks != 0) {
     ignisFlashTicks--;
     activeLevel = 10;
+  } else if (buttonLightOverride == 0) {
+    ignisFlashTicks = 0;
   }
   if (phase < activeLevel) {
     GPIO_SetBits(LED_Port, LED1_Pin);""",
@@ -800,6 +841,13 @@ def patch_wasm_demo(fw_root: pathlib.Path) -> None:
             "ignisPlayBootJingle();",
         )
 
+        replace_once(
+            dh,
+            "void              hs02ApplyButtonLight(void) { state.buttonLight = (buttonLightOverride != 0xFF ? buttonLightOverride : getSettingValue(SettingsOptions::ButtonLight)) ? 1 : 0; }",
+            "void              hs02ApplyButtonLight(void) { const uint16_t lv = buttonLightOverride != 0xFF ? buttonLightOverride : getSettingValue(SettingsOptions::ButtonLight); state.buttonLight = lv > 10 ? 10 : (uint8_t)lv; }",
+            "state.buttonLight = lv > 10 ? 10",
+        )
+
     # 2. page.html: full IgnisOS v0.2 rebrand + 3-language (EN / RU / UK) demo shell switcher
     pg = fw_root / "tools/hs02-card-demo/page.html"
     if not pg.exists():
@@ -816,6 +864,18 @@ def patch_wasm_demo(fw_root: pathlib.Path) -> None:
         "--accent:#21c65a;",
         "--accent:#f59e0b;",
         "--accent:#f59e0b;",
+    )
+    replace_once(
+        pg,
+        "body.lit #kDown, body.lit #kUp { box-shadow:0 0 0 1px #5b6676, 0 0 16px -2px var(--glow); }",
+        "#kDown, #kUp { box-shadow:0 0 0 calc(var(--lit, 0) * 1px) rgba(91,102,118,var(--lit, 0)), 0 0 calc(var(--lit, 0) * 18px) -2px rgba(232,241,255,calc(var(--lit, 0) * 0.95)); }",
+        "--lit, 0",
+    )
+    replace_once(
+        pg,
+        "document.body.classList.toggle('lit', v.getUint8(s + 18) === 1);",
+        "const bl = Math.min(10, v.getUint8(s + 18)); document.body.style.setProperty('--lit', (bl / 10).toFixed(2)); document.body.classList.toggle('lit', bl > 0);",
+        "const bl = Math.min(10, v.getUint8(s + 18));",
     )
     replace_once(
         pg,
