@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-Apply standalone IgnisOS v0.1 UI & control layer to a coldjunction/IronOS-HS02A (hs02a-custom) tree.
+Apply standalone IgnisOS v0.2 UI & control layer to a coldjunction/IronOS-HS02A (hs02a-custom) tree.
 Fails loudly if any expected upstream anchor is missing or any font glyph is absent so CI never
-silently ships stock firmware. (Standalone IgnisUI v0.1 + 3-language demo)
+silently ships stock firmware. (Standalone IgnisUI v0.2 + color lock + calm LEDs + 1.3s PD step)
 
 What this installs:
 1.  Copies firmware/ignisos/IgnisUI.{hpp,cpp} into source/Core/Threads/UI/drawing/color_160x80/
@@ -577,7 +577,7 @@ static TickType_t ignisHomePendingOkAt = 0;""",
         """  } else { // IgnisOS v0.1: hold < / > on Ready switches CH224K PD voltage + auto W limit
     ignisHomePendingOkAt = 0;
     const TickType_t now = xTaskGetTickCount();
-    if (repeatTimer == 0 || (int32_t)(now - repeatTimer) >= (TICKS_SECOND * 3 / 5)) {
+    if (repeatTimer == 0 || (int32_t)(now - repeatTimer) >= (TICKS_SECOND * 13 / 10)) {
       repeatTimer = now | 1;
       ignisStepVoltage((buttons == BUTTON_B_LONG) != (getSettingValue(SettingsOptions::ReverseButtonTempChangeEnabled) != 0));
     }
@@ -689,6 +689,85 @@ static TickType_t ignisSolderPendingOkAt = 0;""",
 #endif
   if (cxt->scratch_state.state1 >= 2) {""",
         "ignisCheckSafetyFault()",
+    )
+    replace_once(
+        sol,
+        """  if (cxt->scratch_state.state1 >= 2) {
+    // Buttons are currently locked
+    if (buttons == BUTTON_BOTH_LONG) {
+      if (cxt->scratch_state.state1 == 3) {
+        // Unlocking
+        if (warnUser(translatedString(Tr->UnlockingKeysString), buttons)) {
+          cxt->scratch_state.state1 = 1;
+          cxt->scratch_state.state7 = 0;
+        }
+      } else {
+        warnUser(translatedString(Tr->LockingKeysString), buttons);
+      }
+      return OperatingMode::Soldering;
+    }
+    if (cxt->scratch_state.state7 != 0) {
+      // show locked until timer is up
+      if (xTaskGetTickCount() >= cxt->scratch_state.state7) {
+        cxt->scratch_state.state7 = 0;
+      } else {
+        warnUser(translatedString(Tr->WarningKeysLockedString), buttons);
+        return OperatingMode::Soldering;
+      }
+    }""",
+        """  if (cxt->scratch_state.state1 >= 2) {
+    // Buttons are currently locked (IgnisOS v0.2: pure color plaque, no legacy mono warnUser)
+    if (buttons == BUTTON_BOTH_LONG) {
+      if (cxt->scratch_state.state1 == 3) {
+        cxt->scratch_state.state1 = 1;
+        cxt->scratch_state.state7 = 0;
+#if defined(MODEL_HS02) && defined(HS02_THEME_CARD)
+        ignisKeysLocked = false;
+        ignisShowUnlockedOverlay();
+        ignisPlaySound(IGNIS_SFX_START);
+#endif
+      }
+      return OperatingMode::Soldering;
+    }""",
+        "ignisShowUnlockedOverlay();",
+    )
+    replace_once(
+        sol,
+        """    default: // Set timer for and display a lock warning
+      cxt->scratch_state.state7 = xTaskGetTickCount() + TICKS_SECOND;
+      warnUser(translatedString(Tr->WarningKeysLockedString), buttons);
+      break;""",
+        """    default: // Keep color LOCKED plaque visible, give subtle tactile cue instead of mono warnUser
+      cxt->scratch_state.state7 = 0;
+#if defined(MODEL_HS02) && defined(HS02_THEME_CARD)
+      ignisPulseLed(60);
+      ignisPlaySound(IGNIS_SFX_CLICK);
+#endif
+      break;""",
+        "Keep color LOCKED plaque visible",
+    )
+    replace_once(
+        sol,
+        """  case BUTTON_BOTH_LONG:
+    if (getSettingValue(SettingsOptions::LockingMode)) {
+      if (cxt->scratch_state.state1 == 0) {
+        if (warnUser(translatedString(Tr->LockingKeysString), buttons)) {
+          cxt->scratch_state.state1 = 2;
+        }
+      } else {
+        warnUser(translatedString(Tr->UnlockingKeysString), buttons);
+      }
+    }
+    break;""",
+        """  case BUTTON_BOTH_LONG:
+    if (getSettingValue(SettingsOptions::LockingMode) && cxt->scratch_state.state1 == 0) {
+      cxt->scratch_state.state1 = 2;
+      ignisKeysLocked           = true;
+      ignisPulseLed(90);
+      ignisPlaySound(IGNIS_SFX_STOP);
+    }
+    break;""",
+        "ignisKeysLocked           = true;",
     )
     replace_once(
         sol,

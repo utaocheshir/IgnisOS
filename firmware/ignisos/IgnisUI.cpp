@@ -1,3 +1,4 @@
+// IgnisOS v0.2 — Color UI, sound sequencer, calm button LEDs & Soft OFF
 #include "IgnisUI.hpp"
 #include "BSP.h"
 #include "Display.hpp"
@@ -753,6 +754,11 @@ void ignisShowPresetOverlay(uint8_t idx, uint16_t temp) {
   s_overlayUntil = xTaskGetTickCount() + (TICKS_SECOND * 14 / 10);
 }
 
+void ignisShowUnlockedOverlay(void) {
+  s_overlay      = IGNIS_OV_UNLOCKED;
+  s_overlayUntil = xTaskGetTickCount() + TICKS_SECOND;
+}
+
 static void drawActiveOverlay(void) {
   if (!overlayActive()) return;
   char buf[24];
@@ -801,6 +807,10 @@ static void drawActiveOverlay(void) {
     buf[n++]  = getSettingValue(SettingsOptions::TemperatureInF) ? 'F' : 'C';
     buf[n]    = '\0';
     drawCentered(buf, 41, kInk);
+  } else if (s_overlay == IGNIS_OV_UNLOCKED) {
+    Display::setColorPalette(curTheme().ready);
+    drawRoundedCard(22, 24, 116, 32, kBg, kAccent);
+    drawCentered(tr3("UNLOCKED", "РАЗБЛОК.", "РОЗБЛОК."), 35, kInk);
   }
 }
 
@@ -811,7 +821,7 @@ void ignisCyclePreset(void) {
   const uint16_t t = f ? TipThermoModel::convertCtoF(c) : c;
   setSettingValue(SettingsOptions::SolderingTemp, t);
   ignisShowPresetOverlay(ignisPresetIdx, t);
-  ignisFlashButtonLed();
+  ignisPulseLed(80);
   ignisPlaySound(IGNIS_SFX_STEP);
   saveSettings();
 }

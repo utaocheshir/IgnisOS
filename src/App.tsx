@@ -1,3 +1,4 @@
+// IgnisOS v0.2 Web Simulator (CH224K hold repeat: 1300 ms)
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { GitHubKitView } from './components/GitHubKitView';
 import { HardwareSpecsView } from './components/HardwareSpecsView';
@@ -501,7 +502,7 @@ export default function App() {
             stepTriggerVoltage(dir);
             repeatTimersRef.current[btn] = window.setInterval(
               () => stepTriggerVoltage(dir),
-              600
+              1300
             );
           } else if (sc === 'heating' && !isLockedRef.current) {
             stepPowerLimit(dir);

@@ -6,6 +6,7 @@
 
 // ---------------------------------------------------------------------------
 // IgnisOS v0.2 — Standalone UI & Control Layer for FNIRSI HS-02A
+// (Color LOCKED/UNLOCKED overlay, calm LED PWM, 1.3s PD voltage step)
 // Author: banoku  |  License: GPL-3.0
 // Based on Ralim/IronOS & coldjunction/IronOS-HS02A (low-level BSP/PID/Flash)
 // ---------------------------------------------------------------------------
@@ -24,10 +25,11 @@ enum IgnisTheme : uint8_t {
 };
 
 enum IgnisOverlay : uint8_t {
-  IGNIS_OV_NONE    = 0,
-  IGNIS_OV_VOLTAGE = 1,
-  IGNIS_OV_POWER   = 2,
-  IGNIS_OV_PRESET  = 3,
+  IGNIS_OV_NONE     = 0,
+  IGNIS_OV_VOLTAGE  = 1,
+  IGNIS_OV_POWER    = 2,
+  IGNIS_OV_PRESET   = 3,
+  IGNIS_OV_UNLOCKED = 4,
 };
 
 enum IgnisSound : uint8_t {
@@ -81,6 +83,7 @@ void ignisUpdateButtonLights(void);
 void ignisShowVoltageOverlay(uint8_t volts, uint16_t autoWatts);
 void ignisShowPowerOverlay(uint16_t watts);
 void ignisShowPresetOverlay(uint8_t idx, uint16_t temp);
+void ignisShowUnlockedOverlay(void);
 
 // Actions called from HomeScreen.cpp / Soldering.cpp
 void ignisCyclePreset(void);
