@@ -25,6 +25,12 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
+          const demoSrc = path.resolve(__dirname, 'docs/demo/index.html');
+          const demoDst = path.resolve(distDir, 'demo/index.html');
+          if (fs.existsSync(distDir) && fs.existsSync(demoSrc)) {
+            fs.mkdirSync(path.dirname(demoDst), {recursive: true});
+            fs.copyFileSync(demoSrc, demoDst);
+          }
         },
       },
       {
@@ -36,6 +42,7 @@ export default defineConfig(() => {
               const demoFile = path.resolve(__dirname, 'docs/demo/index.html');
               if (fs.existsSync(demoFile)) {
                 res.setHeader('Content-Type', 'text/html; charset=utf-8');
+                res.setHeader('Cache-Control', 'no-store, must-revalidate');
                 res.end(fs.readFileSync(demoFile));
                 return;
               }

@@ -9,21 +9,21 @@ const COPY: Record<
 > = {
   en: {
     title: `Live C++ Firmware (${FW_VERSION})`,
-    desc: 'Exact compiled IgnisOS C++ UI running via WebAssembly — identical menus, sound sequencer, button LED dimming, Soft OFF, and 100°C calibration as on the FNIRSI HS-02A.',
+    desc: 'Exact compiled IgnisOS C++ UI running via WebAssembly — 8 color themes, full-color CJC & 100°C calibration, sound sequencer, button LED dimming, and Soft OFF.',
     openFull: 'Open standalone',
     reload: 'Reload demo',
     note: 'Updated automatically on every GitHub Actions build (docs/demo/index.html).',
   },
   ru: {
     title: `Реальная C++ прошивка (${FW_VERSION})`,
-    desc: 'Точная копия актуальной IgnisOS, скомпилированная в WebAssembly — те же меню, звуковой секвенсор, плавная подсветка кнопок, Soft OFF и калибровка 100°C, что и на FNIRSI HS-02A.',
+    desc: 'Точная копия актуальной IgnisOS в WebAssembly — 8 цветовых тем, цветные мастера CJC и 100°C, звуковой секвенсор, плавная подсветка кнопок и Soft OFF.',
     openFull: 'Открыть отдельно',
     reload: 'Перезагрузить',
     note: 'Пересобирается автоматически при каждом пуше в GitHub Actions (docs/demo/index.html).',
   },
   uk: {
     title: `Реальна C++ прошивка (${FW_VERSION})`,
-    desc: 'Точна копія актуальної IgnisOS, скомпільована у WebAssembly — ті самі меню, звуковий секвенсор, плавна підсвітка кнопок, Soft OFF і калібрування 100°C, що й на FNIRSI HS-02A.',
+    desc: 'Точна копія актуальної IgnisOS у WebAssembly — 8 колірних тем, кольорові майстри CJC та 100°C, звуковий секвенсор, плавна підсвітка кнопок і Soft OFF.',
     openFull: 'Відкрити окремо',
     reload: 'Перезавантажити',
     note: 'Перезбирається автоматично при кожному пуші в GitHub Actions (docs/demo/index.html).',
@@ -87,7 +87,7 @@ export function FirmwareDemoView() {
           </button>
 
           <a
-            href="./demo/index.html"
+            href={`./demo/index.html?v=${FW_VERSION}`}
             target="_blank"
             rel="noreferrer"
             className="px-3 py-1.5 rounded-lg bg-amber-500 text-[#0B0E14] text-xs font-semibold hover:bg-amber-400 transition-colors whitespace-nowrap"
@@ -100,7 +100,7 @@ export function FirmwareDemoView() {
       <div className="overflow-hidden rounded-2xl border border-[#2D3748] bg-[#0a0d12]">
         <iframe
           key={reloadKey}
-          src="./demo/index.html"
+          src={`./demo/index.html?v=${FW_VERSION}&r=${reloadKey}`}
           title={`IgnisOS ${FW_VERSION} WebAssembly Firmware Demo`}
           className="w-full h-[640px] border-0 bg-[#0a0d12] block"
           allow="autoplay"

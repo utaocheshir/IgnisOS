@@ -46,13 +46,18 @@ static bool         s_lastHasPeak    = false;
 
 // Menu state machine
 enum IgnisMenuSub : uint8_t {
-  MENU_CATEGORIES  = 0,
-  MENU_ITEMS       = 1,
-  MENU_ABOUT       = 2,
-  MENU_RESET       = 3,
-  MENU_CAL100_ASK  = 4,
-  MENU_CAL100_RUN  = 5,
-  MENU_CAL100_DONE = 6,
+  MENU_CATEGORIES   = 0,
+  MENU_ITEMS        = 1,
+  MENU_ABOUT        = 2,
+  MENU_RESET        = 3,
+  MENU_CAL100_ASK   = 4,
+  MENU_CAL100_RUN   = 5,
+  MENU_CAL100_DONE  = 6,
+  MENU_CJC_ASK      = 7,
+  MENU_CJC_WARM     = 8,
+  MENU_CJC_RUN      = 9,
+  MENU_CJC_DONE     = 10,
+  MENU_CJC_FAIL     = 11,
 };
 
 static IgnisMenuSub s_menuSub    = MENU_CATEGORIES;
@@ -65,6 +70,9 @@ static uint32_t     s_calSum     = 0;
 static TickType_t   s_calNextAt  = 0;
 static uint32_t     s_calReading = 0;
 static bool         s_calOk      = false;
+static uint8_t      s_cjcFailWhy = 0; // 1 = no tip, 2 = tip too hot
+static bool         s_cjcBootOk  = false;
+static uint8_t      s_cjcBootSt  = 0; // 0=check, 1=warm, 2=run, 3=done, 4=fail
 
 // ---------------------------------------------------------------------------
 // 2. Color Theme Palettes (exact RGB565 match to src/types/firmware.ts)
@@ -86,46 +94,46 @@ struct IgnisPaletteSet {
   uint16_t menuBorder;
 };
 
-static const IgnisPaletteSet kThemes[4] = {
+static const IgnisPaletteSet kThemes[8] = {
     // 0: Classic (emerald ready, amber heat, orange boost, sky menu)
     {
-        {0x08E2, 0xFFFF, 0x15D0, 0x6BF0},
-        {0x20A1, 0xFFFF, 0xFBE4, 0x7C12},
-        {0x10E3, 0xFFFF, 0x15D0, 0x6BF0},
+        {0x08E2, 0xFFFF, 0x15D0, 0x63B1},
+        {0x20A1, 0xFFFF, 0xF4E1, 0x7C12},
+        {0x10E3, 0xFFFF, 0x15D0, 0x63B1},
         {0x2881, 0xFFFF, 0xFB82, 0x7C12},
-        {0x08A4, 0xFFFF, 0x3DFB, 0x5B92},
-        {0x0883, 0xFFFF, 0x3DFB, 0x6332},
-        {0x4100, 0xFFFF, 0xFBE4, 0x9C92},
+        {0x08A4, 0xFFFF, 0x3DFF, 0x63B1},
+        {0x0883, 0xFFFF, 0x3DFF, 0x63B1},
+        {0x4100, 0xFFFF, 0xF4E1, 0xB44C},
         0x15D0,
-        0xFBE4,
+        0xF4E1,
         0xEA28,
-        0x31E9,
+        0x320A,
     },
     // 1: Amber (warm obsidian gold)
     {
-        {0x18A1, 0xFFFF, 0xDBE0, 0x8B8C},
-        {0x28A1, 0xFFFF, 0xFBE4, 0x9C2D},
+        {0x18A1, 0xFFFF, 0xDBA0, 0x8B8C},
+        {0x28A1, 0xFFFF, 0xF4E1, 0x9C2D},
         {0x20C1, 0xFFFF, 0xFDE4, 0x9C2D},
         {0x3081, 0xFFFF, 0xFB90, 0x9C2D},
-        {0x08A4, 0xFFFF, 0x3DFB, 0x6B92},
-        {0x1081, 0xFFFF, 0xFBE4, 0x8B8C},
+        {0x08A4, 0xFFFF, 0x3DFF, 0x6B92},
+        {0x1081, 0xFFFF, 0xF4E1, 0x8B8C},
         {0x40C0, 0xFFFF, 0xFF08, 0xAD2F},
-        0xDBE0,
-        0xFBE4,
-        0xF20B,
+        0xDBA0,
+        0xF4E1,
+        0xF1EB,
         0x41A3,
     },
     // 2: Cyan (deep oceanic)
     {
-        {0x08C4, 0xFFFF, 0x05BB, 0x5B92},
-        {0x08E5, 0xFFFF, 0x3DFB, 0x5B92},
+        {0x08C4, 0xFFFF, 0x05BA, 0x5B92},
+        {0x08E5, 0xFFFF, 0x3DFF, 0x5B92},
         {0x0904, 0xFFFF, 0x2EB7, 0x5B92},
         {0x2084, 0xFFFF, 0xF1EB, 0x7332},
         {0x0883, 0xFFFF, 0x2EB7, 0x5B92},
         {0x0883, 0xFFFF, 0x269D, 0x4B51},
         {0x126C, 0xFFFF, 0x675F, 0x6373},
-        0x05BB,
-        0x3DFB,
+        0x05BA,
+        0x3DFF,
         0xF1EB,
         0x19CA,
     },
@@ -135,25 +143,81 @@ static const IgnisPaletteSet kThemes[4] = {
         {0x0000, 0xFFFF, 0xFE62, 0xAD55},
         {0x0000, 0xFFFF, 0x4EF0, 0x9492},
         {0x1800, 0xFFFF, 0xF800, 0xAD55},
-        {0x0000, 0xFFFF, 0x3DFB, 0x9492},
+        {0x0000, 0xFFFF, 0x3DFF, 0x9492},
         {0x0000, 0xFFFF, 0xFFFF, 0x9492},
-        {0x39E0, 0xFFFF, 0xFE62, 0xCE59},
+        {0x39E0, 0xFFFF, 0xFE62, 0xCEBC},
         0x4EF0,
         0xFE62,
         0xEA28,
         0xFFFF,
     },
+    // 4: Emerald (deep forest green, neon mint & lime)
+    {
+        {0x0123, 0xFFFF, 0x3693, 0x64B0},
+        {0x1123, 0xFFFF, 0xA726, 0x6C6F},
+        {0x0143, 0xFFFF, 0x2EB7, 0x5C70},
+        {0x18C1, 0xFFFF, 0xFE62, 0x8C2C},
+        {0x00A2, 0xFFFF, 0x5F5A, 0x4BAE},
+        {0x00C2, 0xFFFF, 0x3693, 0x542E},
+        {0x0984, 0xFFFF, 0x6F36, 0x7532},
+        0x3693,
+        0xA726,
+        0xFE62,
+        0x234A,
+    },
+    // 5: Crimson (obsidian ruby & warm coral)
+    {
+        {0x1841, 0xFFFF, 0xFB90, 0x9B0D},
+        {0x2061, 0xFFFF, 0xF1EB, 0x9B0D},
+        {0x1862, 0xFFFF, 0xFD35, 0x932D},
+        {0x2841, 0xFFFF, 0xEA28, 0xA32C},
+        {0x1041, 0xFFFF, 0xFD5A, 0x7ACE},
+        {0x1841, 0xFFFF, 0xF1EB, 0x8AED},
+        {0x3883, 0xFFFF, 0xFD35, 0xB3B0},
+        0xFB90,
+        0xF1EB,
+        0xF4E1,
+        0x4124,
+    },
+    // 6: Violet (dark plum, electric lavender & magenta)
+    {
+        {0x1064, 0xFFFF, 0xC43F, 0x7B53},
+        {0x1865, 0xFFFF, 0xEBDF, 0x8B54},
+        {0x1065, 0xFFFF, 0xA45F, 0x7353},
+        {0x2864, 0xFFFF, 0xF396, 0x9B31},
+        {0x0843, 0xFFFF, 0x847F, 0x62D0},
+        {0x1044, 0xFFFF, 0xC43F, 0x7312},
+        {0x28A8, 0xFFFF, 0xEBDF, 0x9BD6},
+        0xA45F,
+        0xEBDF,
+        0xF396,
+        0x3149,
+    },
+    // 7: Slate (cool gunmetal, ice blue & silver)
+    {
+        {0x10A3, 0xFFFF, 0x963F, 0x7412},
+        {0x10C4, 0xFFFF, 0xFE89, 0x7C11},
+        {0x10C4, 0xFFFF, 0xCEBC, 0x6BF1},
+        {0x18A3, 0xFFFF, 0xFD34, 0x8B8E},
+        {0x0882, 0xFFFF, 0x9517, 0x5B2E},
+        {0x08A3, 0xFFFF, 0xE75E, 0x6BD1},
+        {0x2167, 0xFFFF, 0x963F, 0x8CD5},
+        0x963F,
+        0xCEBC,
+        0xFE89,
+        0x39E9,
+    },
 };
 
-static const uint16_t kBootPalette[4]   = {0x0863, 0xFFFF, 0xFBE4, 0x7C12};
+static const uint16_t kBootPalette[4]   = {0x0863, 0xFFFF, 0xF4E1, 0x7C12};
 static const uint16_t kFaultPalette[4]  = {0x2041, 0xFFFF, 0xEA28, 0x9C92};
 static const uint16_t kOvVoltPalette[4] = {0x08C4, 0xFFFF, 0x269D, 0x6B92};
-static const uint16_t kOvPwrPalette[4]  = {0x20A1, 0xFFFF, 0xFBE4, 0x8B8C};
-static const uint16_t kOvPrePalette[4]  = {0x08E3, 0xFFFF, 0x15D0, 0x6BF0};
+static const uint16_t kOvPwrPalette[4]  = {0x20A1, 0xFFFF, 0xF4E1, 0x8B8C};
+static const uint16_t kOvPrePalette[4]  = {0x08E3, 0xFFFF, 0x15D0, 0x63B1};
 
 static inline const IgnisPaletteSet &curTheme(void) {
   const uint8_t t = ignisGetTheme();
-  return kThemes[t < 4 ? t : 0];
+  return kThemes[t < 8 ? t : 0];
 }
 
 // ---------------------------------------------------------------------------
@@ -167,9 +231,9 @@ void ignisSetLang(uint8_t lang) { setSettingValue(SettingsOptions::ColourMenu, l
 
 uint8_t ignisGetTheme(void) {
   const uint16_t v = getSettingValue(SettingsOptions::ColourReady);
-  return v <= 3 ? (uint8_t)v : 0;
+  return v <= 7 ? (uint8_t)v : 0;
 }
-void ignisSetTheme(uint8_t theme) { setSettingValue(SettingsOptions::ColourReady, theme <= 3 ? theme : 0); }
+void ignisSetTheme(uint8_t theme) { setSettingValue(SettingsOptions::ColourReady, theme <= 7 ? theme : 0); }
 
 uint16_t ignisGetPresetC(uint8_t idx) {
   static const uint16_t kDef[3] = {280, 330, 380};
@@ -647,11 +711,11 @@ static void drawHeaderFrame(const char *statusText, uint8_t accentColor) {
 // 6. True RGB565 Post-Refresh Layer (5 colored 10x10 category icons + gradient bar)
 // ---------------------------------------------------------------------------
 static const uint16_t kCatIconColor[5] = {
-    0xFBE4, // Power: Amber (#F59E0B)
-    0x3DFB, // Safety: Sky (#38BDF8)
+    0xF4E1, // Power: Amber (#F59E0B)
+    0x3DFF, // Safety: Sky (#38BDF8)
     0x269D, // Display: Cyan (#22D3EE)
     0x15D0, // Calibration: Emerald (#10B981)
-    0xCE59, // System: Slate (#CBD5E1)
+    0xCEBC, // System: Slate (#CBD5E1)
 };
 
 // 10x10 1-bit pixel pictograms (row-major, bit 9 = leftmost pixel)
@@ -902,7 +966,7 @@ void ignisDrawBootSplash(void) {
   Display::fillRectColor(41, 23, 5, 4, kAccent);
   Display::fillRectColor(46, 24, 3, 2, kAccent);
   drawText("IgnisOS", 56, 15, kInk, 152);
-  drawText("v0.2 - banoku", 56, 30, kAccent, 152);
+  drawText("v0.3 - banoku", 56, 30, kAccent, 152);
   Display::fillRectColor(16, 49, 128, 6, kMuted);
   Display::fillRectColor(17, 50, 126, 4, kBg);
   Display::fillRectColor(17, 50, 98, 4, kAccent);
@@ -985,7 +1049,7 @@ static void drawShutdownAnim(void) {
       Display::fillRectColor((uint8_t)(58 + (shift / 2)), (uint8_t)(33 - (shift % 4)), 2, 2, kInk);
     }
     drawText("IgnisOS", 78, 28, kInk, 152);
-    drawText(tr3("Cooling... Bye!", "Остываю... Пока!", "Охолодж... Папа!"), 78, 44, kAccent, 152);
+    drawText(tr3("Cooling...", "Остываю...", "Охолодж..."), 78, 44, kAccent, 152);
   } else {
     // Phase 2: Retro CRT horizontal collapse -> glowing amber center dot
     const uint32_t t    = elapsed - 720; // 0..580
@@ -1321,6 +1385,7 @@ static void itemValue(uint8_t gid, char *buf) {
     k += fmtUnsigned(ignisGetPresetC((uint8_t)(gid - 2)), buf);
     buf[k++] = '\xC2';
     buf[k++] = '\xB0';
+    if (getSettingValue(SettingsOptions::TemperatureInF)) buf[k++] = 'C';
     buf[k]   = '\0';
     break;
   case 5:
@@ -1409,10 +1474,16 @@ static void itemValue(uint8_t gid, char *buf) {
   case 17: copyStr(buf, ignisGetLang() == 1 ? "RU" : (ignisGetLang() == 2 ? "UK" : "EN")); break;
   case 18: {
     const uint8_t t = ignisGetTheme();
-    if (t == 0) copyStr(buf, tr3("Classic", "Класс.", "Класич."));
-    else if (t == 1) copyStr(buf, tr3("Amber", "Янтарь", "Буршт."));
-    else if (t == 2) copyStr(buf, tr3("Cyan", "Циан", "Ціан"));
-    else copyStr(buf, tr3("Contr.", "Контр.", "Контр."));
+    switch (t) {
+    case 0: copyStr(buf, tr3("Classic", "Класс.", "Класич.")); break;
+    case 1: copyStr(buf, tr3("Amber", "Янтарь", "Буршт.")); break;
+    case 2: copyStr(buf, tr3("Cyan", "Циан", "Ціан")); break;
+    case 3: copyStr(buf, tr3("Contr.", "Контр.", "Контр.")); break;
+    case 4: copyStr(buf, tr3("Emerald", "Изумр.", "Смарагд")); break;
+    case 5: copyStr(buf, tr3("Crimson", "Рубин", "Рубін")); break;
+    case 6: copyStr(buf, tr3("Violet", "Фиолет.", "Фіолет.")); break;
+    default: copyStr(buf, tr3("Slate", "Графит", "Графіт")); break;
+    }
     break;
   }
   case 19: {
@@ -1494,15 +1565,22 @@ static void adjustItem(uint8_t gid, int8_t dir) {
   case 5: ignisStepVoltage(dir > 0); break;
   case 6: setSettingValue(SettingsOptions::PowerLimit, (uint16_t)clampI((int16_t)getSettingValue(SettingsOptions::PowerLimit) + dir * 5, 5, 100)); break;
   case 7: {
+    const bool useF = getSettingValue(SettingsOptions::TemperatureInF) != 0;
+    const int16_t lo = useF ? 570 : 300;
+    const int16_t hi = useF ? 840 : 450;
     int16_t b = (int16_t)getSettingValue(SettingsOptions::BoostTemp);
-    if (b == 0 && dir > 0) b = 300;
-    else if (b <= 300 && dir < 0) b = 0;
-    else b = clampI(b + dir * 10, 300, 450);
+    if (b == 0 && dir > 0) b = lo;
+    else if (b <= lo && dir < 0) b = 0;
+    else b = clampI(b + dir * 10, lo, hi);
     setSettingValue(SettingsOptions::BoostTemp, (uint16_t)b);
     break;
   }
   case 8: setSettingValue(SettingsOptions::KeepAwakePulse, (uint16_t)clampI((int16_t)getSettingValue(SettingsOptions::KeepAwakePulse) + dir * 5, 0, 100)); break;
-  case 9: setSettingValue(SettingsOptions::SleepTemp, (uint16_t)clampI((int16_t)getSettingValue(SettingsOptions::SleepTemp) + dir * 10, 100, 250)); break;
+  case 9: {
+    const bool useF = getSettingValue(SettingsOptions::TemperatureInF) != 0;
+    setSettingValue(SettingsOptions::SleepTemp, (uint16_t)clampI((int16_t)getSettingValue(SettingsOptions::SleepTemp) + dir * 10, useF ? 210 : 100, useF ? 480 : 250));
+    break;
+  }
   case 10: setSettingValue(SettingsOptions::SleepTime, (uint16_t)clampI((int16_t)getSettingValue(SettingsOptions::SleepTime) + dir, 0, 15)); break;
   case 11: setSettingValue(SettingsOptions::ShutdownTime, (uint16_t)clampI((int16_t)getSettingValue(SettingsOptions::ShutdownTime) + dir * 5, 0, 60)); break;
   case 12: setSettingValue(SettingsOptions::Sensitivity, (uint16_t)clampI((int16_t)getSettingValue(SettingsOptions::Sensitivity) + dir, 0, 9)); break;
@@ -1511,7 +1589,7 @@ static void adjustItem(uint8_t gid, int8_t dir) {
   case 15: setSettingValue(SettingsOptions::HallEffectSleepTime, (uint16_t)clampI((int16_t)ignisGetOverheatLimitC() + dir * 5, 55, 85)); break;
   case 16: setSettingValue(SettingsOptions::LowVoltageAllowed, ignisIsLowVoltageAllowed() ? 0 : 1); break;
   case 17: ignisSetLang((uint8_t)((ignisGetLang() + 3 + dir) % 3)); break;
-  case 18: ignisSetTheme((uint8_t)((ignisGetTheme() + 4 + dir) % 4)); break;
+  case 18: ignisSetTheme((uint8_t)((ignisGetTheme() + 8 + dir) % 8)); break;
   case 19: {
     const uint16_t o = (uint16_t)((getSettingValue(SettingsOptions::OrientationMode) + 3 + dir) % 3);
     setSettingValue(SettingsOptions::OrientationMode, o);
@@ -1589,8 +1667,8 @@ static void drawMenuFrame(void) {
   }
 
   Display::fillRectColor(6, 63, 148, 1, kMuted);
-  drawText(s_editing ? "- / +" : "< / >", 8, 66, kMuted, 56);
-  drawCentered(tr3("Hold back", "Удерж. назад", "Утрим. назад"), 66, kMuted);
+  drawText(s_editing ? "-/+" : "</>", 6, 66, kMuted, 36);
+  drawText(tr3("Hold:back", "Уд:назад", "Ут:назад"), 34, 66, kMuted, 98);
   drawRight(s_editing ? tr3("OK save", "OK сохр.", "OK збер.") : (inCat ? tr3("OK edit", "OK изм.", "OK змін.") : tr3("OK open", "OK откр.", "OK відкр.")), 152, 66, kAccent);
 }
 
@@ -1604,7 +1682,28 @@ static void drawResetConfirm(void) {
   drawRight(tr3("OK reset", "OK сброс", "OK скид."), 152, 65, kAccent);
 }
 
+static void drawCalProgress(const char *title, const char *sub) {
+  Display::setColorPalette(kOvVoltPalette);
+  drawRoundedFrame(1, 1, 158, 78, kAccent);
+  drawCentered(title, 8, kAccent);
+  drawCentered(sub, 24, kInk);
+  drawRoundedFrame(20, 40, 120, 10, kMuted);
+  const uint8_t fill = (uint8_t)((uint32_t)s_calCount * 116U / 16U);
+  if (fill > 0) Display::fillRectColor(22, 42, fill, 6, kAccent);
+  char    buf[12];
+  uint8_t n = fmtUnsigned(s_calCount, buf);
+  buf[n++]  = '/';
+  buf[n++]  = '1';
+  buf[n++]  = '6';
+  buf[n]    = '\0';
+  drawCentered(buf, 58, kMuted);
+}
+
 static void drawCal100Screen(void) {
+  if (s_menuSub == MENU_CAL100_RUN) {
+    drawCalProgress(tr3("CALIBRATE 100C", "КИПЯТОК 100C", "ОКРІП 100C"), tr3("Measuring...", "Замер ЭДС...", "Вимірювання..."));
+    return;
+  }
   Display::setColorPalette(s_menuSub == MENU_CAL100_DONE ? (s_calOk ? curTheme().ready : kFaultPalette) : kOvVoltPalette);
   drawRoundedFrame(1, 1, 158, 78, kAccent);
   drawCentered(tr3("CALIBRATE 100C", "КИПЯТОК 100C", "ОКРІП 100C"), 8, kAccent);
@@ -1614,20 +1713,8 @@ static void drawCal100Screen(void) {
     Display::fillRectColor(6, 61, 148, 1, kMuted);
     drawText(tr3("< > cancel", "< > отмена", "< > скасув."), 8, 65, kMuted, 96);
     drawRight(tr3("OK start", "OK старт", "OK старт"), 152, 65, kAccent);
-  } else if (s_menuSub == MENU_CAL100_RUN) {
-    drawCentered(tr3("Measuring...", "Замер ЭДС...", "Вимірювання..."), 24, kInk);
-    drawRoundedFrame(20, 40, 120, 10, kMuted);
-    const uint8_t fill = (uint8_t)((uint32_t)s_calCount * 116U / 16U);
-    if (fill > 0) Display::fillRectColor(22, 42, fill, 6, kAccent);
-    char buf[12];
-    uint8_t n = fmtUnsigned(s_calCount, buf);
-    buf[n++]  = '/';
-    buf[n++]  = '1';
-    buf[n++]  = '6';
-    buf[n]    = '\0';
-    drawCentered(buf, 58, kMuted);
   } else {
-    char buf[20];
+    char    buf[20];
     uint8_t n = fmtUnsigned(s_calReading, buf);
     buf[n++]  = ' ';
     buf[n++]  = 'u';
@@ -1638,6 +1725,129 @@ static void drawCal100Screen(void) {
     Display::fillRectColor(6, 61, 148, 1, kMuted);
     drawRight(tr3("OK back", "OK назад", "OK назад"), 152, 65, kAccent);
   }
+}
+
+static void drawCjcScreen(uint8_t stage) {
+  // stage: 0=ask, 1=warm, 2=run, 3=done, 4=fail
+  if (stage == 2) {
+    drawCalProgress(tr3("CALIBRATE CJC", "КАЛИБР. CJC", "КАЛІБР. CJC"), tr3("Measuring...", "Замер нуля...", "Вимірювання..."));
+    return;
+  }
+  const bool isErr = (stage == 4);
+  Display::setColorPalette(stage == 3 ? curTheme().ready : ((stage == 1 || isErr) ? kFaultPalette : kOvVoltPalette));
+  drawRoundedFrame(1, 1, 158, 78, kAccent);
+  drawCentered(tr3("CALIBRATE CJC", "КАЛИБР. CJC", "КАЛІБР. CJC"), 8, kAccent);
+  if (stage == 0) {
+    drawCentered(tr3("Cool tip at room C", "Остудите жало (~25C)", "Остудіть жало (~25C)"), 28, kInk);
+    drawCentered(tr3("Keep tip inserted", "Жало должно стоять", "Жало має стояти"), 42, kMuted);
+    Display::fillRectColor(6, 61, 148, 1, kMuted);
+    drawText(tr3("< > cancel", "< > отмена", "< > скасув."), 8, 65, kMuted, 96);
+    drawRight(tr3("OK start", "OK старт", "OK старт"), 152, 65, kAccent);
+  } else if (stage == 1) {
+    drawCentered(tr3("Board is warm!", "Плата тёплая!", "Плата тепла!"), 28, kInk);
+    drawCentered(tr3("Calibrate anyway?", "Калибровать сейчас?", "Калібрувати зараз?"), 42, kMuted);
+    Display::fillRectColor(6, 61, 148, 1, kMuted);
+    drawText(tr3("< > cancel", "< > отмена", "< > скасув."), 8, 65, kMuted, 96);
+    drawRight(tr3("OK yes", "OK да", "OK так"), 152, 65, kAccent);
+  } else if (stage == 3) {
+    char    buf[20];
+    uint8_t n = fmtUnsigned(s_calReading, buf);
+    buf[n++]  = ' ';
+    buf[n++]  = 'u';
+    buf[n++]  = 'V';
+    buf[n]    = '\0';
+    drawCentered(tr3("SAVED", "СОХРАНЕНО", "ЗБЕРЕЖЕНО"), 26, kAccent);
+    drawCentered(buf, 42, kInk);
+    Display::fillRectColor(6, 61, 148, 1, kMuted);
+    drawRight(tr3("OK back", "OK назад", "OK назад"), 152, 65, kAccent);
+  } else {
+    drawCentered(s_cjcFailWhy == 1 ? tr3("Insert C245 tip", "Вставьте жало C245", "Вставте жало C245") : tr3("Tip too hot (<40C)", "Жало горячее (<40C)", "Жало гаряче (<40C)"), 32, kInk);
+    Display::fillRectColor(6, 61, 148, 1, kMuted);
+    drawRight(tr3("OK back", "OK назад", "OK назад"), 152, 65, kAccent);
+  }
+}
+
+static bool cjcCheckReady(void) {
+  if (isTipDisconnected()) {
+    s_cjcFailWhy = 1;
+    return false;
+  }
+  if (TipThermoModel::getTipInC() >= 40) {
+    s_cjcFailWhy = 2;
+    return false;
+  }
+  return true;
+}
+
+static void cjcStartSampling(void) {
+  s_calCount  = 0;
+  s_calSum    = 0;
+  s_calNextAt = xTaskGetTickCount();
+  ignisPlaySound(IGNIS_SFX_STEP);
+}
+
+static bool cjcStepSampling(void) {
+  setTipPWM(0, false);
+  const TickType_t now = xTaskGetTickCount();
+  if ((int32_t)(now - s_calNextAt) < 0) return false;
+  s_calSum += getTipRawTemp(1);
+  s_calCount++;
+  s_calNextAt = now + TICKS_100MS;
+  if (s_calCount < 16) return false;
+  const uint16_t setOffset = (uint16_t)TipThermoModel::convertTipRawADCTouV((uint16_t)(s_calSum / 16U), true);
+  s_calReading             = setOffset;
+  setSettingValue(SettingsOptions::CalibrationOffset, setOffset);
+  setSettingValue(SettingsOptions::CalibrateCJC, 0);
+  saveSettings();
+  ignisPlaySound(IGNIS_SFX_TARGET);
+  return true;
+}
+
+OperatingMode ignisHandleCjcBoot(const ButtonState buttons, guiContext *cxt) {
+  (void)cxt;
+  Display::setColorMode(true);
+  if (preStartChecks() == 0) {
+    drawCalProgress(tr3("CALIBRATE CJC", "КАЛИБР. CJC", "КАЛІБР. CJC"), tr3("Checking tip...", "Проверка жала...", "Перевірка жала..."));
+    return OperatingMode::CJCCalibration;
+  }
+  if (s_cjcBootSt == 0) {
+    if (!cjcCheckReady()) {
+      s_cjcBootSt = 4;
+    } else if (getHandleTemperature(0) >= 350) {
+      s_cjcBootSt = 1;
+    } else {
+      cjcStartSampling();
+      s_cjcBootSt = 2;
+    }
+  }
+  if (s_cjcBootSt == 1) {
+    if (buttons == BUTTON_OK_SHORT) {
+      cjcStartSampling();
+      s_cjcBootSt = 2;
+    } else if (buttons == BUTTON_B_SHORT || buttons == BUTTON_F_SHORT || buttons == BUTTON_OK_LONG) {
+      s_cjcBootSt = 0;
+      setSettingValue(SettingsOptions::CalibrateCJC, 0);
+      saveSettings();
+      return OperatingMode::InitialisationDone;
+    }
+  } else if (s_cjcBootSt == 2) {
+    if (cjcStepSampling()) {
+      s_cjcBootOk = true;
+      s_cjcBootSt = 3;
+    }
+  } else if (s_cjcBootSt == 3 || s_cjcBootSt == 4) {
+    if (buttons == BUTTON_OK_SHORT || buttons == BUTTON_OK_LONG || buttons == BUTTON_B_SHORT || buttons == BUTTON_F_SHORT) {
+      s_cjcBootSt = 0;
+      if (!s_cjcBootOk) {
+        setSettingValue(SettingsOptions::CalibrateCJC, 0);
+        saveSettings();
+      }
+      s_cjcBootOk = false;
+      return OperatingMode::InitialisationDone;
+    }
+  }
+  drawCjcScreen(s_cjcBootSt);
+  return OperatingMode::CJCCalibration;
 }
 
 OperatingMode ignisHandleSettingsMenu(const ButtonState buttons, guiContext *cxt) {
@@ -1723,6 +1933,57 @@ OperatingMode ignisHandleSettingsMenu(const ButtonState buttons, guiContext *cxt
     drawCal100Screen();
     return OperatingMode::SettingsMenu;
   }
+  if (s_menuSub == MENU_CJC_ASK) {
+    if (buttons == BUTTON_OK_SHORT) {
+      if (!cjcCheckReady()) {
+        s_menuSub = MENU_CJC_FAIL;
+        ignisPlaySound(IGNIS_SFX_FAULT);
+      } else if (getHandleTemperature(0) >= 350) {
+        s_menuSub = MENU_CJC_WARM;
+        ignisPlaySound(IGNIS_SFX_CLICK);
+      } else {
+        cjcStartSampling();
+        s_menuSub = MENU_CJC_RUN;
+      }
+    } else if (buttons == BUTTON_B_SHORT || buttons == BUTTON_F_SHORT || buttons == BUTTON_OK_LONG) {
+      s_menuSub = MENU_ITEMS;
+      ignisPlaySound(IGNIS_SFX_CLICK);
+      drawMenuFrame();
+      return OperatingMode::SettingsMenu;
+    }
+    drawCjcScreen((uint8_t)(s_menuSub - MENU_CJC_ASK));
+    return OperatingMode::SettingsMenu;
+  }
+  if (s_menuSub == MENU_CJC_WARM) {
+    if (buttons == BUTTON_OK_SHORT) {
+      cjcStartSampling();
+      s_menuSub = MENU_CJC_RUN;
+    } else if (buttons == BUTTON_B_SHORT || buttons == BUTTON_F_SHORT || buttons == BUTTON_OK_LONG) {
+      s_menuSub = MENU_ITEMS;
+      ignisPlaySound(IGNIS_SFX_CLICK);
+      drawMenuFrame();
+      return OperatingMode::SettingsMenu;
+    }
+    drawCjcScreen((uint8_t)(s_menuSub - MENU_CJC_ASK));
+    return OperatingMode::SettingsMenu;
+  }
+  if (s_menuSub == MENU_CJC_RUN) {
+    if (cjcStepSampling()) {
+      s_menuSub = MENU_CJC_DONE;
+    }
+    drawCjcScreen((uint8_t)(s_menuSub - MENU_CJC_ASK));
+    return OperatingMode::SettingsMenu;
+  }
+  if (s_menuSub == MENU_CJC_DONE || s_menuSub == MENU_CJC_FAIL) {
+    if (buttons == BUTTON_OK_SHORT || buttons == BUTTON_OK_LONG || buttons == BUTTON_B_SHORT || buttons == BUTTON_F_SHORT) {
+      s_menuSub = MENU_ITEMS;
+      ignisPlaySound(IGNIS_SFX_CLICK);
+      drawMenuFrame();
+      return OperatingMode::SettingsMenu;
+    }
+    drawCjcScreen((uint8_t)(s_menuSub - MENU_CJC_ASK));
+    return OperatingMode::SettingsMenu;
+  }
 
   const bool swap = (getSettingValue(SettingsOptions::ReverseButtonTempChangeEnabled) != 0);
   const bool next = ((buttons == BUTTON_B_SHORT || buttons == BUTTON_B_LONG) != swap) && (buttons == BUTTON_F_SHORT || buttons == BUTTON_B_SHORT || buttons == BUTTON_F_LONG || buttons == BUTTON_B_LONG);
@@ -1760,12 +2021,8 @@ OperatingMode ignisHandleSettingsMenu(const ButtonState buttons, guiContext *cxt
       ignisPlaySound(IGNIS_SFX_CLICK);
     } else if (buttons == BUTTON_OK_SHORT) {
       if (gid == 29) {
-        setSettingValue(SettingsOptions::CalibrateCJC, 1);
-        saveSettings();
+        s_menuSub = MENU_CJC_ASK;
         ignisPlaySound(IGNIS_SFX_CLICK);
-        s_menuReady         = 0;
-        cxt->transitionMode = TransitionAnimation::None;
-        return OperatingMode::CJCCalibration;
       } else if (gid == 30) {
         s_menuSub = MENU_CAL100_ASK;
         ignisPlaySound(IGNIS_SFX_CLICK);
@@ -1794,6 +2051,8 @@ OperatingMode ignisHandleSettingsMenu(const ButtonState buttons, guiContext *cxt
     ignisDrawAboutPage();
   } else if (s_menuSub == MENU_RESET) {
     drawResetConfirm();
+  } else if (s_menuSub >= MENU_CJC_ASK) {
+    drawCjcScreen((uint8_t)(s_menuSub - MENU_CJC_ASK));
   } else if (s_menuSub >= MENU_CAL100_ASK) {
     drawCal100Screen();
   } else {

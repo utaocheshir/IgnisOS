@@ -159,7 +159,7 @@ def patch_translation_en(fw_root: pathlib.Path) -> None:
     },"""
     new = """    "DebugPages": {
       "displayText": "About\\nIgnisOS",
-      "description": "IgnisOS v0.1 by banoku - firmware and hardware info"
+      "description": "IgnisOS v0.3 by banoku - firmware and hardware info"
     },"""
     replace_once(tr, old, new, "About\\nIgnisOS")
 
@@ -222,7 +222,7 @@ def patch_settings_constants(fw_root: pathlib.Path) -> None:
     {                     0,                                                                     8,                 1,                            0}, // ColourBoost
     {                     0,                                                                     8,                 1,                            0}, // ColourSleep
     {                     0,                                                                     8,                 1,                            0}, // ColourMenu""",
-        """    {                     0,                                                                     3,                 1,                            0}, // ColourReady (IgnisOS theme)
+        """    {                     0,                                                                     7,                 1,                            0}, // ColourReady (IgnisOS 8 themes)
     {                   100,                                                                   450,                10,                          280}, // ColourHeating (IgnisOS P1 C)
     {                   100,                                                                   450,                10,                          330}, // ColourBoost (IgnisOS P2 C)
     {                   100,                                                                   450,                10,                          380}, // ColourSleep (IgnisOS P3 C)
@@ -395,6 +395,25 @@ def patch_settings_menu(fw_root: pathlib.Path) -> None:
   return ignisHandleSettingsMenu(buttons, cxt);
 #endif""",
         "return ignisHandleSettingsMenu(buttons, cxt);",
+    )
+
+
+def patch_cjc(fw_root: pathlib.Path) -> None:
+    cjc = fw_root / "source/Core/Threads/UI/logic/CJC.cpp"
+    replace_once(
+        cjc,
+        '#include "ui_drawing.hpp"',
+        '#include "ui_drawing.hpp"\n#if defined(MODEL_HS02) && defined(HS02_THEME_CARD)\n#include "IgnisUI.hpp"\n#endif',
+        '#include "IgnisUI.hpp"',
+    )
+    replace_once(
+        cjc,
+        "OperatingMode performCJCC(const ButtonState buttons, guiContext *cxt) {",
+        """OperatingMode performCJCC(const ButtonState buttons, guiContext *cxt) {
+#if defined(MODEL_HS02) && defined(HS02_THEME_CARD)
+  return ignisHandleCjcBoot(buttons, cxt);
+#endif""",
+        "return ignisHandleCjcBoot(buttons, cxt);",
     )
 
 
@@ -627,7 +646,7 @@ static TickType_t ignisHomePendingOkAt = 0;""",
       ignisHomePendingOkAt = 0;
       ignisCyclePreset();
     } else {
-      ignisHomePendingOkAt = xTaskGetTickCount() + TICKS_SECOND / 4;
+      ignisHomePendingOkAt = xTaskGetTickCount() + TICKS_SECOND / 5;
     }
     return OperatingMode::HomeScreen;
   }
@@ -826,7 +845,7 @@ static TickType_t ignisSolderPendingOkAt = 0;""",
       ignisSolderPendingOkAt = 0;
       ignisCyclePreset(); // keep heating while switching P1 -> P2 -> P3
     } else {
-      ignisSolderPendingOkAt = xTaskGetTickCount() + TICKS_SECOND / 4;
+      ignisSolderPendingOkAt = xTaskGetTickCount() + TICKS_SECOND / 5;
     }
     break;
   case BUTTON_BOTH:
@@ -960,6 +979,30 @@ def patch_wasm_demo(fw_root: pathlib.Path) -> None:
         "--accent:#21c65a;",
         "--accent:#f59e0b;",
         "--accent:#f59e0b;",
+    )
+    replace_once(
+        pg,
+        "main { width:100%; max-width:540px; padding:36px 16px 44px; }",
+        "main { width:100%; max-width:560px; padding:20px 16px 24px; }",
+        "padding:20px 16px 24px",
+    )
+    replace_once(
+        pg,
+        "transition:transform .06s ease, box-shadow .15s ease, border-color .15s ease; }",
+        "transition:transform .04s ease, border-color .06s ease; }",
+        "transition:transform .04s ease",
+    )
+    replace_once(
+        pg,
+        ".key button.down { transform:translateY(2px); border-color:var(--accent); color:var(--accent); background:#12241a; }",
+        ".key button.down { transform:translateY(2px); border-color:var(--accent); color:var(--accent); background:#2a1d09; }",
+        "background:#2a1d09",
+    )
+    replace_once(
+        pg,
+        "const FRAME_MS = 40;",
+        "const FRAME_MS = 25;",
+        "const FRAME_MS = 25;",
     )
     replace_once(
         pg,
@@ -1100,6 +1143,7 @@ def main() -> int:
     patch_gui_thread(fw_root)
     patch_draw_home_gauge(fw_root)
     patch_settings_menu(fw_root)
+    patch_cjc(fw_root)
     patch_bsp(fw_root)
     patch_home_screen(fw_root)
     patch_soldering(fw_root)

@@ -6,7 +6,7 @@
 
 // ---------------------------------------------------------------------------
 // IgnisOS v0.3 — Standalone UI & Control Layer for FNIRSI HS-02A
-// (Color LOCKED/UNLOCKED, calm LEDs, 1.3s PD step, PID tip offset, Cal100uV)
+// (Color LOCKED/UNLOCKED, calm LEDs, 8 themes, color CJC & Cal100uV wizards)
 // Author: banoku  |  License: GPL-3.0
 // Based on Ralim/IronOS & coldjunction/IronOS-HS02A (low-level BSP/PID/Flash)
 // ---------------------------------------------------------------------------
@@ -22,6 +22,10 @@ enum IgnisTheme : uint8_t {
   IGNIS_THEME_AMBER    = 1,
   IGNIS_THEME_CYAN     = 2,
   IGNIS_THEME_CONTRAST = 3,
+  IGNIS_THEME_EMERALD  = 4,
+  IGNIS_THEME_CRIMSON  = 5,
+  IGNIS_THEME_VIOLET   = 6,
+  IGNIS_THEME_SLATE    = 7,
 };
 
 enum IgnisOverlay : uint8_t {
@@ -103,6 +107,7 @@ void          ignisDrawSleepScreen(TemperatureType_t tipTemp);
 void          ignisDrawAboutPage(void);
 void          ignisPostRefreshOverlay(void);
 OperatingMode ignisHandleSettingsMenu(const ButtonState buttons, guiContext *cxt);
+OperatingMode ignisHandleCjcBoot(const ButtonState buttons, guiContext *cxt);
 
 // Hardware hooks implemented in BSP.cpp (no-op stubs in WASM demo)
 #ifndef __wasm__
