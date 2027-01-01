@@ -1,0 +1,136 @@
+name: Build IgnisOS v0.1
+
+on:
+  push:
+    branches: [ main, hs02a-custom ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-web-demo:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check for package.json
+        id: check
+        run: |
+          if [ -f package.json ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Node.js
+        if: steps.check.outputs.exists == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        if: steps.check.outputs.exists == 'true'
+        run: npm install --no-audit --no-fund
+
+      - name: Build interactive simulator into docs/ for GitHub Pages
+        if: steps.check.outputs.exists == 'true'
+        run: |
+          npx vite build --base=./ --outDir=docs --emptyOutDir
+          touch docs/.nojekyll
+
+      - name: Upload web simulator artifact
+        if: steps.check.outputs.exists == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: IgnisOS-v0.1-web-simulator
+          path: docs/
+
+      - name: Commit docs/ for GitHub Pages (/docs)
+        if: steps.check.outputs.exists == 'true' && github.event_name == 'push' && github.ref_name == 'main'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/
+          git diff --cached --quiet || (git commit -m "chore(pages): rebuild IgnisOS web simulator [skip ci]" && git push)
+
+  build-firmware:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Check for firmware source/Makefile
+        id: check
+        run: |
+          if [ -f source/Makefile ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "source/Makefile not found — skipping C++ firmware build."
+          fi
+
+      - name: Set up Python
+        if: steps.check.outputs.exists == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install ARM GCC toolchain & Python dependencies
+        if: steps.check.outputs.exists == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-arm-none-eabi binutils-arm-none-eabi make gcc
+          pip install --upgrade pip bdflib ziglang
+
+      - name: Build IgnisOS HS-02A firmware (EN)
+        if: steps.check.outputs.exists == 'true'
+        working-directory: source
+        run: |
+          make model=HS02 firmware-EN -j$(nproc)
+          # Для сборки сразу двух языков (проверить лимит 104 КБ):
+          # make model=HS02 lang=EN_RU custom_multi_langs="EN RU" -j$(nproc)
+          arm-none-eabi-size Hexfile/HS02_EN.elf || true
+          cp Hexfile/HS02_EN_firmware.bin ../IgnisOS_v0.1_HS02A_firmware.bin
+
+      - name: Build WebAssembly browser demo (docs/demo/index.html)
+        if: steps.check.outputs.exists == 'true'
+        run: |
+          if [ -f tools/hs02-card-demo/build.sh ]; then
+            chmod +x tools/hs02-card-demo/build.sh
+            tools/hs02-card-demo/build.sh
+          fi
+
+      - name: Upload firmware & demo artifacts
+        if: steps.check.outputs.exists == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: IgnisOS-v0.1-HS02A-firmware
+          path: |
+            IgnisOS_v0.1_HS02A_firmware.bin
+            docs/demo/index.html
+
+      - name: Commit updated docs/demo for GitHub Pages (/docs)
+        if: steps.check.outputs.exists == 'true' && github.event_name == 'push' && github.ref_name == 'main'
+        run: |
+          if [ -f docs/demo/index.html ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add docs/demo/index.html
+            git diff --cached --quiet || (git commit -m "chore(demo): rebuild IgnisOS browser demo [skip ci]" && git push)
+          fi
+
+      - name: Create GitHub Release on version tag
+        if: steps.check.outputs.exists == 'true' && startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: IgnisOS_v0.1_HS02A_firmware.bin
