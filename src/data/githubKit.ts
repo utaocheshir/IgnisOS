@@ -19,7 +19,8 @@ export const GITHUB_KIT_FILES: RepoFileDef[] = [
 **Custom IronOS-based firmware for FNIRSI HS-02A**  
 Version: **v0.1** · Author: **banoku** · License: **GPL-3.0**
 
-> Interactive browser preview (GitHub Pages \`/docs\`): \`https://<your-username>.github.io/<repo>/demo/\`
+> **[Open Interactive Simulator →](https://utaocheshir.github.io/IgnisOS/)** (\`https://utaocheshir.github.io/IgnisOS/\`)  
+> Firmware WebAssembly demo (once \`source/\` is added): \`https://utaocheshir.github.io/IgnisOS/demo/\`
 
 ## Highlights
 
@@ -90,7 +91,8 @@ Published under **GNU General Public License v3.0 (GPL-3.0)**, matching IronOS. 
 **Custom IronOS-based firmware for FNIRSI HS-02A**  
 Версия: **v0.1** · Автор: **banoku** · Лицензия: **GPL-3.0**
 
-> Интерактивный онлайн-просмотр (GitHub Pages \`/docs\`): \`https://<your-username>.github.io/<repo>/demo/\`
+> **[Открыть интерактивный симулятор →](https://utaocheshir.github.io/IgnisOS/)** (\`https://utaocheshir.github.io/IgnisOS/\`)  
+> WebAssembly-демо прошивки (после добавления \`source/\`): \`https://utaocheshir.github.io/IgnisOS/demo/\`
 
 ## Основные возможности
 
@@ -161,7 +163,8 @@ Published under **GNU General Public License v3.0 (GPL-3.0)**, matching IronOS. 
 **Custom IronOS-based firmware for FNIRSI HS-02A**  
 Версія: **v0.1** · Автор: **banoku** · Ліцензія: **GPL-3.0**
 
-> Інтерактивний онлайн-перегляд (GitHub Pages \`/docs\`): \`https://<your-username>.github.io/<repo>/demo/\`
+> **[Відкрити інтерактивний симулятор →](https://utaocheshir.github.io/IgnisOS/)** (\`https://utaocheshir.github.io/IgnisOS/\`)  
+> WebAssembly-демо прошивки (після додавання \`source/\`): \`https://utaocheshir.github.io/IgnisOS/demo/\`
 
 ## Основні можливості
 

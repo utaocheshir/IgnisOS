@@ -5,8 +5,8 @@
 **Custom IronOS-based firmware for FNIRSI HS-02A**  
 Version: **v0.1** · Author: **banoku** · License: **GPL-3.0**
 
-> Interactive web simulator (GitHub Pages `/docs`): `https://<your-username>.github.io/<repo>/`  
-> Firmware WebAssembly demo (once `source/` is added): `https://<your-username>.github.io/<repo>/demo/`
+> **[Open Interactive Simulator →](https://utaocheshir.github.io/IgnisOS/)** (`https://utaocheshir.github.io/IgnisOS/`)  
+> Firmware WebAssembly demo (once `source/` is added): `https://utaocheshir.github.io/IgnisOS/demo/`
 
 ## About This Repository
 
