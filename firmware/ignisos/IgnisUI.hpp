@@ -5,8 +5,8 @@
 #include <stdint.h>
 
 // ---------------------------------------------------------------------------
-// IgnisOS v0.2 — Standalone UI & Control Layer for FNIRSI HS-02A
-// (Color LOCKED/UNLOCKED overlay, calm LED PWM, 1.3s PD voltage step)
+// IgnisOS v0.3 — Standalone UI & Control Layer for FNIRSI HS-02A
+// (Color LOCKED/UNLOCKED, calm LEDs, 1.3s PD step, PID tip offset, Cal100uV)
 // Author: banoku  |  License: GPL-3.0
 // Based on Ralim/IronOS & coldjunction/IronOS-HS02A (low-level BSP/PID/Flash)
 // ---------------------------------------------------------------------------

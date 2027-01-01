@@ -1,4 +1,4 @@
-// IgnisOS v0.2 — Color UI, sound sequencer, calm button LEDs & Soft OFF
+// IgnisOS v0.3 — Color UI, sound sequencer, calm LEDs, Soft OFF & Cal100uV
 #include "IgnisUI.hpp"
 #include "BSP.h"
 #include "Display.hpp"
@@ -20,7 +20,7 @@ void        setBuzzerTone(uint16_t hz); // BSP.cpp / demo_host.cpp
 void        hs02OverrideButtonLight(uint8_t level);
 
 // ---------------------------------------------------------------------------
-// 1. Shared IgnisOS v0.2 runtime state (standalone UI engine, EN/RU/UK)
+// 1. Shared IgnisOS v0.3 runtime state (standalone UI engine, EN/RU/UK)
 // ---------------------------------------------------------------------------
 uint8_t ignisPresetIdx     = 0;
 bool    ignisKeysLocked    = false;
@@ -46,17 +46,25 @@ static bool         s_lastHasPeak    = false;
 
 // Menu state machine
 enum IgnisMenuSub : uint8_t {
-  MENU_CATEGORIES = 0,
-  MENU_ITEMS      = 1,
-  MENU_ABOUT      = 2,
-  MENU_RESET      = 3,
+  MENU_CATEGORIES  = 0,
+  MENU_ITEMS       = 1,
+  MENU_ABOUT       = 2,
+  MENU_RESET       = 3,
+  MENU_CAL100_ASK  = 4,
+  MENU_CAL100_RUN  = 5,
+  MENU_CAL100_DONE = 6,
 };
 
-static IgnisMenuSub s_menuSub   = MENU_CATEGORIES;
-static uint8_t      s_catIdx    = 0;
-static uint8_t      s_itemIdx   = 0;
-static bool         s_editing   = false;
-static uint8_t      s_menuReady = 0; // tracks menu entry edge
+static IgnisMenuSub s_menuSub    = MENU_CATEGORIES;
+static uint8_t      s_catIdx     = 0;
+static uint8_t      s_itemIdx    = 0;
+static bool         s_editing    = false;
+static uint8_t      s_menuReady  = 0; // tracks menu entry edge
+static uint8_t      s_calCount   = 0;
+static uint32_t     s_calSum     = 0;
+static TickType_t   s_calNextAt  = 0;
+static uint32_t     s_calReading = 0;
+static bool         s_calOk      = false;
 
 // ---------------------------------------------------------------------------
 // 2. Color Theme Palettes (exact RGB565 match to src/types/firmware.ts)
@@ -1031,7 +1039,7 @@ void ignisDrawIdleScreen(TemperatureType_t tipTemp) {
   if (ignisWaitOkActive) {
     Display::setColorPalette(th.heat);
     drawRoundedFrame(2, 2, 156, 76, kAccent);
-    drawCentered("IgnisOS v0.2", 16, kInk);
+    drawCentered("IgnisOS v0.3", 16, kInk);
     drawCentered(tr3("Press OK to start", "Нажмите OK для старта", "Натисніть OK для старту"), 38, kAccent);
     drawCentered(tipShortName(ignisGetTipProfile()), 58, kMuted);
     return;
@@ -1039,7 +1047,7 @@ void ignisDrawIdleScreen(TemperatureType_t tipTemp) {
 
   Display::setColorPalette(hot ? th.heat : th.ready);
   drawHeaderFrame(hot ? tr3("HOT", "ГОРЯЧО", "ГАРЯЧЕ") : tr3("READY", "ГОТОВ", "ГОТОВО"), kAccent);
-  drawText("v0.2", 62, 7, kMuted, 98);
+  drawText("v0.3", 62, 7, kMuted, 98);
   drawVoltageTop();
   drawBigTemp(disp, 11, 26, kInk);
   drawRightColumn(getSettingValue(SettingsOptions::SolderingTemp));
@@ -1062,7 +1070,8 @@ void ignisDrawSolderingScreen(bool boostModeOn) {
   const bool              useF    = getSettingValue(SettingsOptions::TemperatureInF) != 0;
   const TemperatureType_t curTemp = useF ? TipThermoModel::getTipInF() : TipThermoModel::getTipInC();
   const TemperatureType_t tgtTemp = getSettingValue(boostModeOn ? SettingsOptions::BoostTemp : SettingsOptions::SolderingTemp);
-  const int32_t           err     = (int32_t)tgtTemp - (int32_t)curTemp;
+  const int32_t           off     = useF ? ((int32_t)ignisGetTipOffsetC() * 9 / 5) : (int32_t)ignisGetTipOffsetC();
+  const int32_t           err     = ((int32_t)tgtTemp + off) - (int32_t)curTemp;
   const bool              atTgt   = (err <= 4 && err >= -4);
   const uint32_t          x10W    = x10WattHistory.average();
   s_lightState = (boostModeOn || !atTgt) ? IGNIS_LS_HEATING : IGNIS_LS_STEADY;
@@ -1132,12 +1141,51 @@ void ignisDrawSleepScreen(TemperatureType_t tipTemp) {
 void ignisDrawAboutPage(void) {
   Display::setColorPalette(curTheme().menu);
   drawRoundedFrame(1, 1, 158, 78, kAccent);
-  drawText("IgnisOS v0.2", 8, 5, kInk, 100);
+  drawText("IgnisOS v0.3", 8, 5, kInk, 100);
   drawRight("by banoku", 152, 5, kAccent);
   Display::fillRectColor(6, 18, 148, 1, kMuted);
-  drawText("IronOS / coldjunction", 8, 22, kMuted, 152);
-  drawText("MCU: N32L403 104K/24K", 8, 34, kAccent, 152);
-  drawText("LCD: ST7735S  PD: CH224K", 8, 46, kInk, 152);
+  drawText("N32L403 ST7735S CH224K", 8, 22, kMuted, 152);
+
+  uint32_t   a140 = 0, a240 = 0, a340 = 0;
+  const bool fOk  = hs02GetFactoryTipCal(a140, a240, a340);
+  char       buf[28];
+  uint8_t    k = 0;
+  buf[k++]     = 'F';
+  buf[k++]     = ':';
+  k += fmtUnsigned(a140, buf + k);
+  buf[k++] = '/';
+  k += fmtUnsigned(a240, buf + k);
+  buf[k++] = '/';
+  k += fmtUnsigned(a340, buf + k);
+  buf[k]   = '\0';
+  drawText(buf, 8, 34, fOk ? kInk : kAccent, 128);
+  drawRight(fOk ? "OK" : "NO", 152, 34, fOk ? kAccent : kMuted);
+
+  const uint16_t c100 = getSettingValue(SettingsOptions::Cal100uV);
+  k                   = 0;
+  buf[k++]            = '1';
+  buf[k++]            = '0';
+  buf[k++]            = '0';
+  buf[k++]            = 'C';
+  buf[k++]            = ':';
+  if (c100 > 0) {
+    k += fmtUnsigned(c100, buf + k);
+    buf[k++] = 'u';
+    buf[k++] = 'V';
+  } else {
+    buf[k++] = '-';
+    buf[k++] = '-';
+  }
+  buf[k] = '\0';
+  drawText(buf, 8, 46, kInk, 108);
+  k        = 0;
+  buf[k++] = 'C';
+  buf[k++] = 'J';
+  buf[k++] = ':';
+  k += fmtUnsigned(getSettingValue(SettingsOptions::CalibrationOffset), buf + k);
+  buf[k] = '\0';
+  drawRight(buf, 152, 46, kMuted);
+
   Display::fillRectColor(2, 62, 156, 15, kBg);
   Display::fillRectColor(6, 61, 148, 1, kMuted);
   drawText("GPL-3.0", 8, 64, kMuted, 70);
@@ -1147,8 +1195,8 @@ void ignisDrawAboutPage(void) {
 // ---------------------------------------------------------------------------
 // 9. Grouped 5-Category Color Menu (replaces coldjunction SettingsMenu.cpp)
 // ---------------------------------------------------------------------------
-static const uint8_t kCatCounts[5]  = {9, 8, 8, 5, 2};
-static const uint8_t kCatOffsets[5] = {0, 9, 17, 25, 30};
+static const uint8_t kCatCounts[5]  = {9, 8, 8, 6, 2};
+static const uint8_t kCatOffsets[5] = {0, 9, 17, 25, 31};
 
 static const char *catLabel(uint8_t cat) {
   switch (cat) {
@@ -1188,12 +1236,15 @@ static void catShortValue(uint8_t cat, char *buf) {
     buf[1] = ignisGetLang() == 1 ? 'U' : (ignisGetLang() == 2 ? 'K' : 'N');
     buf[2] = '\0';
     break;
-  case 3:
-    for (const char *s = getSettingValue(SettingsOptions::Cal100uV) ? "OK" : "CAL"; *s; ++s) buf[k++] = *s;
+  case 3: {
+    uint32_t   a = 0, b = 0, c = 0;
+    const bool ok = (getSettingValue(SettingsOptions::Cal100uV) != 0) || hs02GetFactoryTipCal(a, b, c);
+    for (const char *s = ok ? "OK" : "CAL"; *s; ++s) buf[k++] = *s;
     buf[k] = '\0';
     break;
+  }
   default:
-    for (const char *s = "v0.2"; *s; ++s) buf[k++] = *s;
+    for (const char *s = "v0.3"; *s; ++s) buf[k++] = *s;
     buf[k] = '\0';
     break;
   }
@@ -1229,14 +1280,15 @@ static const char *itemLabel(uint8_t gid) {
   case 22: return tr3("Key light", "Подсветка", "Підсвітка");
   case 23: return tr3("Buzzer", "Звук", "Звук");
   case 24: return tr3("Animations", "Анимации", "Анімації");
-  // 25..29: Calibration & Tips
+  // 25..30: Calibration & Tips
   case 25: return tr3("Tip profile", "Жало C245", "Жало C245");
   case 26: return tr3("Tip offset", "Поправка", "Поправка");
   case 27: return tr3("Voltage div", "Делитель V", "Дільник V");
   case 28: return tr3("Units", "Единицы", "Одиниці");
   case 29: return tr3("Calibrate CJC", "Калибр. CJC", "Калібр. CJC");
-  // 30..31: System
-  case 30: return tr3("About IgnisOS", "О прошивке", "Про прошивку");
+  case 30: return tr3("Calib. 100C", "Кипяток 100C", "Окріп 100C");
+  // 31..32: System
+  case 31: return tr3("About IgnisOS", "О прошивке", "Про прошивку");
   default: return tr3("Factory reset", "Сброс", "Скидання");
   }
 }
@@ -1410,7 +1462,18 @@ static void itemValue(uint8_t gid, char *buf) {
   case 27: fmtUnsigned(getSettingValue(SettingsOptions::VoltageDiv), buf); break;
   case 28: copyStr(buf, getSettingValue(SettingsOptions::TemperatureInF) ? "F" : "C"); break;
   case 29: copyStr(buf, tr3("Run", "Старт", "Старт")); break;
-  case 30: copyStr(buf, "v0.2"); break;
+  case 30: {
+    const uint16_t c100 = getSettingValue(SettingsOptions::Cal100uV);
+    if (c100 == 0) copyStr(buf, tr3("Run", "Старт", "Старт"));
+    else {
+      k += fmtUnsigned(c100, buf);
+      buf[k++] = 'u';
+      buf[k++] = 'V';
+      buf[k]   = '\0';
+    }
+    break;
+  }
+  case 31: copyStr(buf, "v0.3"); break;
   default: copyStr(buf, tr3("Reset", "Сброс", "Скид.")); break;
   }
 }
@@ -1541,6 +1604,42 @@ static void drawResetConfirm(void) {
   drawRight(tr3("OK reset", "OK сброс", "OK скид."), 152, 65, kAccent);
 }
 
+static void drawCal100Screen(void) {
+  Display::setColorPalette(s_menuSub == MENU_CAL100_DONE ? (s_calOk ? curTheme().ready : kFaultPalette) : kOvVoltPalette);
+  drawRoundedFrame(1, 1, 158, 78, kAccent);
+  drawCentered(tr3("CALIBRATE 100C", "КИПЯТОК 100C", "ОКРІП 100C"), 8, kAccent);
+  if (s_menuSub == MENU_CAL100_ASK) {
+    drawCentered(tr3("Tip in boiling water", "Кончик жала в кипяток", "Кінчик жала в окріп"), 28, kInk);
+    drawCentered(tr3("Do not wet handle", "Не мочите корпус!", "Не мочіть корпус!"), 42, kMuted);
+    Display::fillRectColor(6, 61, 148, 1, kMuted);
+    drawText(tr3("< > cancel", "< > отмена", "< > скасув."), 8, 65, kMuted, 96);
+    drawRight(tr3("OK start", "OK старт", "OK старт"), 152, 65, kAccent);
+  } else if (s_menuSub == MENU_CAL100_RUN) {
+    drawCentered(tr3("Measuring...", "Замер ЭДС...", "Вимірювання..."), 24, kInk);
+    drawRoundedFrame(20, 40, 120, 10, kMuted);
+    const uint8_t fill = (uint8_t)((uint32_t)s_calCount * 116U / 16U);
+    if (fill > 0) Display::fillRectColor(22, 42, fill, 6, kAccent);
+    char buf[12];
+    uint8_t n = fmtUnsigned(s_calCount, buf);
+    buf[n++]  = '/';
+    buf[n++]  = '1';
+    buf[n++]  = '6';
+    buf[n]    = '\0';
+    drawCentered(buf, 58, kMuted);
+  } else {
+    char buf[20];
+    uint8_t n = fmtUnsigned(s_calReading, buf);
+    buf[n++]  = ' ';
+    buf[n++]  = 'u';
+    buf[n++]  = 'V';
+    buf[n]    = '\0';
+    drawCentered(s_calOk ? tr3("SAVED", "СОХРАНЕНО", "ЗБЕРЕЖЕНО") : tr3("OUT OF RANGE", "ВНЕ ДИАПАЗ.", "ПОЗА МЕЖАМИ"), 26, s_calOk ? kAccent : kInk);
+    drawCentered(buf, 42, kInk);
+    Display::fillRectColor(6, 61, 148, 1, kMuted);
+    drawRight(tr3("OK back", "OK назад", "OK назад"), 152, 65, kAccent);
+  }
+}
+
 OperatingMode ignisHandleSettingsMenu(const ButtonState buttons, guiContext *cxt) {
   s_lastWasMenuTop = false;
   s_lastHadBar     = false;
@@ -1575,6 +1674,53 @@ OperatingMode ignisHandleSettingsMenu(const ButtonState buttons, guiContext *cxt
       s_menuSub = MENU_ITEMS;
     }
     drawResetConfirm();
+    return OperatingMode::SettingsMenu;
+  }
+  if (s_menuSub == MENU_CAL100_ASK) {
+    if (buttons == BUTTON_OK_SHORT) {
+      s_calCount  = 0;
+      s_calSum    = 0;
+      s_calNextAt = xTaskGetTickCount();
+      s_menuSub   = MENU_CAL100_RUN;
+      ignisPlaySound(IGNIS_SFX_STEP);
+    } else if (buttons == BUTTON_B_SHORT || buttons == BUTTON_F_SHORT || buttons == BUTTON_OK_LONG) {
+      s_menuSub = MENU_ITEMS;
+      ignisPlaySound(IGNIS_SFX_CLICK);
+    }
+    drawCal100Screen();
+    return OperatingMode::SettingsMenu;
+  }
+  if (s_menuSub == MENU_CAL100_RUN) {
+    setTipPWM(0, false);
+    const TickType_t now = xTaskGetTickCount();
+    if ((int32_t)(now - s_calNextAt) >= 0) {
+      s_calSum += getTipRawTemp(1);
+      s_calCount++;
+      s_calNextAt = now + TICKS_100MS;
+      if (s_calCount >= 16) {
+        const uint32_t readinguV = TipThermoModel::convertTipRawADCTouV((uint16_t)(s_calSum / 16U), true);
+        const uint32_t zerouV    = getSettingValue(SettingsOptions::CalibrationOffset);
+        s_calReading             = readinguV;
+        s_calOk                  = (readinguV >= zerouV + 50U && readinguV <= zerouV + 3000U && readinguV <= 6000U);
+        if (s_calOk) {
+          setSettingValue(SettingsOptions::Cal100uV, (uint16_t)readinguV);
+          saveSettings();
+          ignisPlaySound(IGNIS_SFX_TARGET);
+        } else {
+          ignisPlaySound(IGNIS_SFX_FAULT);
+        }
+        s_menuSub = MENU_CAL100_DONE;
+      }
+    }
+    drawCal100Screen();
+    return OperatingMode::SettingsMenu;
+  }
+  if (s_menuSub == MENU_CAL100_DONE) {
+    if (buttons == BUTTON_OK_SHORT || buttons == BUTTON_OK_LONG || buttons == BUTTON_B_SHORT || buttons == BUTTON_F_SHORT) {
+      s_menuSub = MENU_ITEMS;
+      ignisPlaySound(IGNIS_SFX_CLICK);
+    }
+    drawCal100Screen();
     return OperatingMode::SettingsMenu;
   }
 
@@ -1621,9 +1767,12 @@ OperatingMode ignisHandleSettingsMenu(const ButtonState buttons, guiContext *cxt
         cxt->transitionMode = TransitionAnimation::None;
         return OperatingMode::CJCCalibration;
       } else if (gid == 30) {
-        s_menuSub = MENU_ABOUT;
+        s_menuSub = MENU_CAL100_ASK;
         ignisPlaySound(IGNIS_SFX_CLICK);
       } else if (gid == 31) {
+        s_menuSub = MENU_ABOUT;
+        ignisPlaySound(IGNIS_SFX_CLICK);
+      } else if (gid == 32) {
         s_menuSub = MENU_RESET;
         ignisPlaySound(IGNIS_SFX_CLICK);
       } else if (gid == 0 || gid == 13 || gid == 14 || gid == 16 || gid == 17 || gid == 18 || gid == 19 || gid == 20 || gid == 23 || gid == 24 || gid == 25 || gid == 28) {
@@ -1645,6 +1794,8 @@ OperatingMode ignisHandleSettingsMenu(const ButtonState buttons, guiContext *cxt
     ignisDrawAboutPage();
   } else if (s_menuSub == MENU_RESET) {
     drawResetConfirm();
+  } else if (s_menuSub >= MENU_CAL100_ASK) {
+    drawCal100Screen();
   } else {
     drawMenuFrame();
     s_lastWasMenuTop = (s_menuSub == MENU_CATEGORIES);

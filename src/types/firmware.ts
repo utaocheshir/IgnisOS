@@ -1,5 +1,5 @@
 export const FW_NAME = 'IgnisOS';
-export const FW_VERSION = 'v0.2';
+export const FW_VERSION = 'v0.3';
 export const FW_AUTHOR = 'banoku';
 export const FW_DESCRIPTION = 'Custom IronOS-based firmware for FNIRSI HS-02A';
 

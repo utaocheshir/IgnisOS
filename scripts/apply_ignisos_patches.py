@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-Apply standalone IgnisOS v0.2 UI & control layer to a coldjunction/IronOS-HS02A (hs02a-custom) tree.
+Apply standalone IgnisOS v0.3 UI & control layer to a coldjunction/IronOS-HS02A (hs02a-custom) tree.
 Fails loudly if any expected upstream anchor is missing or any font glyph is absent so CI never
-silently ships stock firmware. (Standalone IgnisUI v0.2 + color lock + calm LEDs + 1.3s PD step)
+silently ships stock firmware. (Standalone IgnisUI v0.3 + PID tip offset + Cal100uV + About cal)
 
 What this installs:
 1.  Copies firmware/ignisos/IgnisUI.{hpp,cpp} into source/Core/Threads/UI/drawing/color_160x80/
@@ -125,8 +125,8 @@ def patch_wash_font(fw_root: pathlib.Path, ignis_cpp: pathlib.Path) -> None:
         for ch in all_chars
     )
     old = 'BASE_CHARS = " 0123456789.DCVTPWms" "AGEILZz" "NORS" "H"  # NORS: "NO TIP" / "INSERT TIP", H: "HEATING"'
-    new = f'BASE_CHARS = "{escaped}"  # IgnisOS v0.2 ({len(all_chars)} glyphs EN/RU/UK)'
-    marker = "# IgnisOS v0.2 ("
+    new = f'BASE_CHARS = "{escaped}"  # IgnisOS v0.3 ({len(all_chars)} glyphs EN/RU/UK)'
+    marker = "# IgnisOS v0.3 ("
     replace_once(wf, old, new, marker)
 
 
@@ -138,17 +138,17 @@ def patch_configuration(fw_root: pathlib.Path) -> None:
         print("  [skip] configuration.h: already patched")
         return
     block = f"""
-// --- IgnisOS v0.2 branding metadata ---
+// --- IgnisOS v0.3 branding metadata ---
 #ifndef {marker}
 #define {marker} 1
 #define IGNISOS_NAME        "IgnisOS"
-#define IGNISOS_VERSION     "v0.2"
+#define IGNISOS_VERSION     "v0.3"
 #define IGNISOS_AUTHOR      "banoku"
 #define IGNISOS_DESCRIPTION "Custom IronOS-based firmware for FNIRSI HS-02A"
 #endif
 """
     cfg.write_text(text.rstrip() + "\n" + block, encoding="utf-8")
-    print("  [ok]   configuration.h: added IgnisOS v0.2 metadata")
+    print("  [ok]   configuration.h: added IgnisOS v0.3 metadata")
 
 
 def patch_translation_en(fw_root: pathlib.Path) -> None:
@@ -861,6 +861,23 @@ static TickType_t ignisSolderPendingOkAt = 0;""",
     )
     replace_once(
         sol,
+        """  // Update status
+  int error = currentTempTargetDegC - TipThermoModel::getTipInC();""",
+        """#if defined(MODEL_HS02) && defined(HS02_THEME_CARD)
+  // IgnisOS v0.3: apply active C245 tip thermal offset (-30..+30 C) to PID target
+  {
+    int32_t adj = (int32_t)currentTempTargetDegC + (int32_t)ignisGetTipOffsetC();
+    if (adj < MIN_TEMP_C) adj = MIN_TEMP_C;
+    if (adj > MAX_TEMP_C) adj = MAX_TEMP_C;
+    currentTempTargetDegC = (TemperatureType_t)adj;
+  }
+#endif
+  // Update status
+  int error = currentTempTargetDegC - TipThermoModel::getTipInC();""",
+        "apply active C245 tip thermal offset",
+    )
+    replace_once(
+        sol,
         """    if (!cxt->scratch_state.state5 || currentTempTargetDegC >= (TemperatureType_t)cxt->scratch_state.state6 + 20) {
       setBuzzer(true);
       cxt->scratch_state.state3 = xTaskGetTickCount() + TICKS_SECOND / 3;
@@ -935,8 +952,8 @@ def patch_wasm_demo(fw_root: pathlib.Path) -> None:
     replace_once(
         pg,
         "<title>HS-02A card theme demo</title>",
-        "<title>IgnisOS v0.2 — HS-02A Firmware Demo</title>",
-        "IgnisOS v0.2 — HS-02A Firmware Demo",
+        "<title>IgnisOS v0.3 — HS-02A Firmware Demo</title>",
+        "IgnisOS v0.3 — HS-02A Firmware Demo",
     )
     replace_once(
         pg,
@@ -960,7 +977,7 @@ def patch_wasm_demo(fw_root: pathlib.Path) -> None:
         pg,
         "<h1>HS-02A card theme</h1>\n  <p class=\"sub\">The firmware's real screens and menus, running in your browser. Press the three buttons as you would on the iron; hold one for a long press.</p>",
         """<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
-    <h1 style="margin:0">IgnisOS v0.2</h1>
+    <h1 style="margin:0">IgnisOS v0.3</h1>
     <div id="langBar" style="display:flex;gap:4px">
       <button type="button" data-lang="en" style="padding:4px 8px;font-size:11px;border-radius:6px;border:1px solid #334155;background:#0f172a;color:#cbd5e1;cursor:pointer">EN</button>
       <button type="button" data-lang="ru" style="padding:4px 8px;font-size:11px;border-radius:6px;border:1px solid #334155;background:#0f172a;color:#cbd5e1;cursor:pointer">RU</button>
@@ -981,7 +998,7 @@ def patch_wasm_demo(fw_root: pathlib.Path) -> None:
     replace_once(
         pg,
         '<a href="https://github.com/coldjunction/IronOS-HS02A">Firmware and guide on GitHub</a>.',
-        '<a href="https://github.com/utaocheshir/IgnisOS">IgnisOS v0.2 on GitHub</a> (based on IronOS / coldjunction).',
+        '<a href="https://github.com/utaocheshir/IgnisOS">IgnisOS v0.3 on GitHub</a> (based on IronOS / coldjunction).',
         "https://github.com/utaocheshir/IgnisOS",
     )
     replace_once(
@@ -1074,7 +1091,7 @@ def main() -> int:
         return 1
 
     fw_root = pathlib.Path(sys.argv[1]).resolve()
-    print(f"Applying standalone IgnisOS v0.1 UI & patches to {fw_root} ...")
+    print(f"Applying standalone IgnisOS v0.3 UI & patches to {fw_root} ...")
     ignis_cpp = copy_ignis_ui(fw_root)
     patch_wash_font(fw_root, ignis_cpp)
     patch_configuration(fw_root)
@@ -1088,7 +1105,7 @@ def main() -> int:
     patch_soldering(fw_root)
     patch_remove_games_from_menu(fw_root)
     patch_wasm_demo(fw_root)
-    print("All IgnisOS v0.1 patches applied successfully.")
+    print("All IgnisOS v0.3 patches applied successfully.")
     return 0
 
 
