@@ -793,7 +793,7 @@ def patch_wasm_demo(fw_root: pathlib.Path) -> None:
         "$('tRestart').addEventListener('click', restart);",
         """$('tRestart').addEventListener('click', restart);
 
-// IgnisOS v0.1: 3-language switcher (EN / RU / UK) for the demo page shell
+// IgnisOS v0.2: 3-language switcher (EN / RU / UK) for the demo page shell
 const I18N = {
   en: {
     sub: 'Custom IronOS-based firmware for FNIRSI HS-02A by banoku — real C++ screens compiled to WebAssembly. Double-click OK for P1/P2/P3 presets, hold ▼/▲ for CH224 V (Ready) or ±5W limit (Heating).',
@@ -804,7 +804,7 @@ const I18N = {
       0: ['<b>Press</b> cooler<br><b>Hold</b> CH224 V', '<b>Press</b> hotter<br><b>Hold</b> CH224 V', '<b>Press</b> heat · <b>×2</b> P1-P3<br><b>Hold</b> menu'],
       1: ['<b>Press</b> cooler<br><b>Hold</b> -5W limit', '<b>Press</b> hotter<br><b>Hold</b> +5W limit', '<b>Press</b> stop · <b>×2</b> P1-P3<br><b>Hold</b> boost'],
       3: ['Wake', 'Wake', 'Wake'], 14: ['Wake', 'Wake', 'Wake'],
-      4: ['Next / less', 'Prev / more', '<b>Press</b> open / save<br><b>Hold</b> back'],
+      4: ['Prev / less', 'Next / more', '<b>Press</b> open / save<br><b>Hold</b> back'],
       11: ['No', 'No', 'Yes'],
     },
   },
@@ -817,7 +817,7 @@ const I18N = {
       0: ['<b>Нажатие</b> ниже<br><b>Удерж.</b> CH224 V', '<b>Нажатие</b> выше<br><b>Удерж.</b> CH224 V', '<b>Наж.</b> нагрев · <b>×2</b> P1-P3<br><b>Удерж.</b> меню'],
       1: ['<b>Нажатие</b> ниже<br><b>Удерж.</b> -5W лимит', '<b>Нажатие</b> выше<br><b>Удерж.</b> +5W лимит', '<b>Наж.</b> стоп · <b>×2</b> P1-P3<br><b>Удерж.</b> boost'],
       3: ['Разбудить', 'Разбудить', 'Разбудить'], 14: ['Разбудить', 'Разбудить', 'Разбудить'],
-      4: ['Далее / меньше', 'Назад / больше', '<b>Наж.</b> откр. / сохр.<br><b>Удерж.</b> назад'],
+      4: ['Назад / меньше', 'Далее / больше', '<b>Наж.</b> откр. / сохр.<br><b>Удерж.</b> назад'],
       11: ['Нет', 'Нет', 'Да'],
     },
   },
@@ -830,7 +830,7 @@ const I18N = {
       0: ['<b>Натиск</b> нижче<br><b>Утрим.</b> CH224 V', '<b>Натиск</b> вище<br><b>Утрим.</b> CH224 V', '<b>Нат.</b> нагрів · <b>×2</b> P1-P3<br><b>Утрим.</b> меню'],
       1: ['<b>Натиск</b> нижче<br><b>Утрим.</b> -5W ліміт', '<b>Натиск</b> вище<br><b>Утрим.</b> +5W ліміт', '<b>Нат.</b> стоп · <b>×2</b> P1-P3<br><b>Утрим.</b> boost'],
       3: ['Розбудити', 'Розбудити', 'Розбудити'], 14: ['Розбудити', 'Розбудити', 'Розбудити'],
-      4: ['Далі / менше', 'Назад / більше', '<b>Нат.</b> відкр. / збер.<br><b>Утрим.</b> назад'],
+      4: ['Назад / менше', 'Далі / більше', '<b>Нат.</b> відкр. / збер.<br><b>Утрим.</b> назад'],
       11: ['Ні', 'Ні', 'Так'],
     },
   },

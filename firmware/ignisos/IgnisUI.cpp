@@ -1385,7 +1385,7 @@ OperatingMode ignisHandleSettingsMenu(const ButtonState buttons, guiContext *cxt
   }
 
   const bool swap = (getSettingValue(SettingsOptions::ReverseButtonTempChangeEnabled) != 0);
-  const bool next = ((buttons == BUTTON_F_SHORT || buttons == BUTTON_F_LONG) != swap) && (buttons == BUTTON_F_SHORT || buttons == BUTTON_B_SHORT || buttons == BUTTON_F_LONG || buttons == BUTTON_B_LONG);
+  const bool next = ((buttons == BUTTON_B_SHORT || buttons == BUTTON_B_LONG) != swap) && (buttons == BUTTON_F_SHORT || buttons == BUTTON_B_SHORT || buttons == BUTTON_F_LONG || buttons == BUTTON_B_LONG);
   const bool step = (buttons == BUTTON_F_SHORT || buttons == BUTTON_B_SHORT || buttons == BUTTON_F_LONG || buttons == BUTTON_B_LONG);
 
   if (s_editing) {
