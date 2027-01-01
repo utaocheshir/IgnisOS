@@ -39,6 +39,7 @@ enum IgnisSound : uint8_t {
   IGNIS_SFX_BOOST  = 5,
   IGNIS_SFX_TARGET = 6,
   IGNIS_SFX_FAULT  = 7,
+  IGNIS_SFX_OFF    = 8,
 };
 
 // Shared IgnisOS runtime state
@@ -46,6 +47,7 @@ extern uint8_t ignisPresetIdx;
 extern bool    ignisKeysLocked;
 extern bool    ignisFaultLatched;
 extern bool    ignisWaitOkActive;
+extern bool    ignisSoftOffActive;
 
 // Persistent settings helpers (mapped onto safe existing IronOS SettingsOptions slots)
 uint8_t  ignisGetLang(void);
@@ -82,6 +84,9 @@ void ignisStepVoltage(bool up);
 void ignisStepPowerLimit(bool up);
 bool ignisCheckSafetyFault(void);
 bool ignisTryClearFault(void);
+void ignisEnterSoftOff(void);
+void ignisWakeFromSoftOff(void);
+bool ignisIsSoftOffOrClosing(void);
 
 // Screens & rendering
 void          ignisDrawBootSplash(void);

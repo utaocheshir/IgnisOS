@@ -16,14 +16,19 @@ extern bool hs02MenuWaitForRelease;
 extern void hs02SaveSetTemperatureIfDue(bool now);
 bool        hs02GetFactoryTipCal(uint32_t &a140, uint32_t &a240, uint32_t &a340);
 void        setBuzzerTone(uint16_t hz); // BSP.cpp / demo_host.cpp
+void        hs02OverrideButtonLight(uint8_t level);
 
 // ---------------------------------------------------------------------------
 // 1. Shared IgnisOS v0.2 runtime state (standalone UI engine, EN/RU/UK)
 // ---------------------------------------------------------------------------
-uint8_t ignisPresetIdx    = 0;
-bool    ignisKeysLocked   = false;
-bool    ignisFaultLatched = false;
-bool    ignisWaitOkActive = false;
+uint8_t ignisPresetIdx     = 0;
+bool    ignisKeysLocked    = false;
+bool    ignisFaultLatched  = false;
+bool    ignisWaitOkActive  = false;
+bool    ignisSoftOffActive = false;
+
+static bool       s_shuttingDown  = false;
+static TickType_t s_shutdownStart = 0;
 
 static IgnisOverlay s_overlay        = IGNIS_OV_NONE;
 static TickType_t   s_overlayUntil   = 0;
@@ -255,6 +260,7 @@ static const IgnisNote kSeqStep[]   = {{1175, 38}, {0, 0}};
 static const IgnisNote kSeqBoost[]  = {{988, 40}, {1319, 65}, {0, 0}};
 static const IgnisNote kSeqTarget[] = {{880, 55}, {1175, 95}, {0, 0}};
 static const IgnisNote kSeqFault[]  = {{440, 110}, {0, 40}, {880, 110}, {0, 40}, {440, 130}, {0, 0}};
+static const IgnisNote kSeqOff[]    = {{784, 70}, {587, 70}, {392, 130}, {0, 0}};
 
 static const IgnisNote *s_sfxSeq  = nullptr;
 static uint8_t          s_sfxIdx  = 0;
@@ -274,10 +280,11 @@ void ignisPlaySound(IgnisSound sfx) {
   case IGNIS_SFX_BOOST: s_sfxSeq = kSeqBoost; break;
   case IGNIS_SFX_TARGET: s_sfxSeq = kSeqTarget; break;
   case IGNIS_SFX_FAULT: s_sfxSeq = kSeqFault; break;
+  case IGNIS_SFX_OFF: s_sfxSeq = kSeqOff; break;
   default: return;
   }
   s_sfxIdx  = 0;
-  s_sfxNext = xTaskGetTickCount() + s_sfxSeq[0].ms;
+  s_sfxNext = xTaskGetTickCount() + (TickType_t)((s_sfxSeq[0].ms * TICKS_SECOND) / 1000U);
   setBuzzerTone(s_sfxSeq[0].hz);
 }
 
@@ -297,7 +304,7 @@ void ignisUpdateBuzzer(void) {
     return;
   }
   setBuzzerTone(s_sfxSeq[s_sfxIdx].hz);
-  s_sfxNext = now + s_sfxSeq[s_sfxIdx].ms;
+  s_sfxNext = now + (TickType_t)((s_sfxSeq[s_sfxIdx].ms * TICKS_SECOND) / 1000U);
 }
 
 void ignisPlayBootJingle(void) {
@@ -814,9 +821,80 @@ static void drawNoTipScreen(void) {
   drawCentered(tr3("Insert C245 tip", "Вставьте жало C245", "Вставте жало C245"), 59, kInk);
 }
 
+bool ignisIsSoftOffOrClosing(void) { return ignisSoftOffActive || s_shuttingDown; }
+
+void ignisEnterSoftOff(void) {
+  if (s_shuttingDown || ignisSoftOffActive) return;
+  setTipPWM(0, false);
+  ignisKeysLocked = false;
+  s_overlay       = IGNIS_OV_NONE;
+  s_shuttingDown  = true;
+  s_shutdownStart = xTaskGetTickCount();
+  hs02OverrideButtonLight(0);
+  ignisPlaySound(IGNIS_SFX_OFF);
+}
+
+void ignisWakeFromSoftOff(void) {
+  if (!ignisSoftOffActive && !s_shuttingDown) return;
+  ignisSoftOffActive = false;
+  s_shuttingDown     = false;
+  hs02OverrideButtonLight(0xFF);
+  Display::setBrightness(getSettingValue(SettingsOptions::DisplayBrightness));
+  ignisPlaySound(IGNIS_SFX_START);
+}
+
+static void drawShutdownAnim(void) {
+  constexpr uint32_t kTotalMs = 1300;
+  const uint32_t     elapsed  = (uint32_t)((uint32_t)(xTaskGetTickCount() - s_shutdownStart) * 1000U / TICKS_SECOND);
+  if (elapsed >= kTotalMs) {
+    s_shuttingDown     = false;
+    ignisSoftOffActive = true;
+    Display::clearScreenColor();
+    Display::setBrightness(0);
+    return;
+  }
+  Display::setColorPalette(kBootPalette);
+  if (elapsed < 720) {
+    // Phase 1: Cooling C245 ember tip + drifting pixel sparks + farewell
+    drawRoundedFrame(2, 2, 156, 76, kAccent);
+    Display::fillRectColor(24, 37, 26, 5, kMuted);
+    Display::fillRectColor(50, 38, 6, 3, kAccent);
+    Display::fillRectColor(56, 39, 3, 1, kAccent);
+    if (ignisIsAnimOn()) {
+      const uint8_t shift = (uint8_t)(elapsed / 45);
+      Display::fillRectColor((uint8_t)(60 + shift), (uint8_t)(36 - (shift % 6)), 2, 2, kAccent);
+      Display::fillRectColor((uint8_t)(64 + (shift * 3 / 4)), (uint8_t)(41 + (shift % 5)), 2, 2, kAccent);
+      Display::fillRectColor((uint8_t)(58 + (shift / 2)), (uint8_t)(33 - (shift % 4)), 2, 2, kInk);
+    }
+    drawText("IgnisOS", 78, 28, kInk, 152);
+    drawText(tr3("Cooling... Bye!", "Остываю... Пока!", "Охолодж... Папа!"), 78, 44, kAccent, 152);
+  } else {
+    // Phase 2: Retro CRT horizontal collapse -> glowing amber center dot
+    const uint32_t t    = elapsed - 720; // 0..580
+    const uint32_t span = 580;
+    uint8_t        barW = (uint8_t)(144 - (142 * t / span));
+    if (barW < 2) barW = 2;
+    uint8_t barH = (t < 230) ? (uint8_t)(26 - (24 * t / 230)) : 2;
+    if (barH < 2) barH = 2;
+    const uint8_t bx = (uint8_t)((160 - barW) / 2);
+    const uint8_t by = (uint8_t)((80 - barH) / 2);
+    Display::fillRectColor(bx, by, barW, barH, kAccent);
+  }
+}
+
 void ignisDrawIdleScreen(TemperatureType_t tipTemp) {
   s_lastWasMenuTop = false;
   s_lastHadBar     = false;
+
+  if (s_shuttingDown) {
+    drawShutdownAnim();
+    return;
+  }
+  if (ignisSoftOffActive) {
+    setTipPWM(0, false);
+    Display::clearScreenColor();
+    return;
+  }
 
   if (ignisFaultLatched) {
     Display::setColorPalette(kFaultPalette);

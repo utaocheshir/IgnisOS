@@ -465,6 +465,63 @@ static TickType_t ignisHomePendingOkAt = 0;""",
     )
     replace_once(
         hs,
+        """  // UP and DOWN held together for five seconds: a tune. Nothing happens before that, so a brief
+  // press of both does not set it off. Each time it is the next of the tunes, starting with
+  // the first after power-on.
+  // (BUTTON_BOTH_LONG is first reported 400 ms into the hold, hence 4.6 s from then.)
+  static TickType_t bothHeldSince = 0;
+  static bool       bothFired     = false;
+  static uint8_t    nextTune      = 0;
+  if (buttons == BUTTON_BOTH_LONG) {
+    const TickType_t now = xTaskGetTickCount();
+    if (bothHeldSince == 0) {
+      bothHeldSince = now | 1;
+      bothFired     = false;
+    } else if (!bothFired && (now - bothHeldSince) >= 5 * TICKS_SECOND - 4 * TICKS_100MS) {
+      bothFired = true;
+      hs02TuneStart(nextTune);
+      nextTune = (uint8_t)((nextTune + 1) % hs02TuneCount());
+    }
+    return OperatingMode::HomeScreen;
+  }
+  bothHeldSince = 0;
+  if (buttons != BUTTON_NONE && hs02TunePlaying()) { // any press stops the tune, and does nothing else
+    hs02TuneStop();
+    return OperatingMode::HomeScreen;
+  }""",
+        """  // IgnisOS v0.2: Soft OFF (CRT + cooling ember animation, backlight/LEDs off).
+  // UP and DOWN held together for 2 seconds enters Soft OFF; short OK wakes back to Ready.
+  // (BUTTON_BOTH_LONG is first reported 400 ms into the hold, hence 1.6 s from then.)
+  static TickType_t bothHeldSince = 0;
+  static bool       bothFired     = false;
+  if (ignisIsSoftOffOrClosing()) {
+    bothHeldSince = 0;
+    bothFired     = false;
+    ignisHomePendingOkAt = 0;
+    if (buttons == BUTTON_OK_SHORT) {
+      ignisWakeFromSoftOff();
+    }
+    return OperatingMode::HomeScreen;
+  }
+  if (buttons == BUTTON_BOTH_LONG) {
+    ignisHomePendingOkAt = 0;
+    const TickType_t now = xTaskGetTickCount();
+    if (bothHeldSince == 0) {
+      bothHeldSince = now | 1;
+      bothFired     = false;
+    } else if (!bothFired && (now - bothHeldSince) >= 2 * TICKS_SECOND - 4 * TICKS_100MS) {
+      bothFired = true;
+      hs02SaveSetTemperatureIfDue(true);
+      ignisEnterSoftOff();
+    }
+    return OperatingMode::HomeScreen;
+  }
+  bothHeldSince = 0;
+  bothFired     = false;""",
+        "ignisEnterSoftOff();",
+    )
+    replace_once(
+        hs,
         """  } else { // DOWN or UP held: UP is "+" unless "Swap + - keys" is on
     if (xTaskGetTickCount() + repeatAcceleration > repeatTimer + PRESS_ACCEL_INTERVAL_MAX) {
       repeatTimer = xTaskGetTickCount();
@@ -771,14 +828,14 @@ def patch_wasm_demo(fw_root: pathlib.Path) -> None:
       <button type="button" data-lang="uk" style="padding:4px 8px;font-size:11px;border-radius:6px;border:1px solid #334155;background:#0f172a;color:#cbd5e1;cursor:pointer">UK</button>
     </div>
   </div>
-  <p class="sub" id="demoSub">Custom IronOS-based firmware for FNIRSI HS-02A by banoku — real C++ screens compiled to WebAssembly. Double-click OK for P1/P2/P3 presets, hold ▼/▲ for CH224 V (Ready) or ±5W limit (Heating).</p>""",
+  <p class="sub" id="demoSub">Custom IronOS-based firmware for FNIRSI HS-02A by banoku — real C++ screens compiled to WebAssembly. Double-click OK for P1/P2/P3 presets, hold ▼/▲ for CH224 V (Ready) or ±5W limit (Heating), hold ▼+▲ 2s for Soft OFF.</p>""",
         'id="langBar"',
     )
     replace_once(
         pg,
         "  0:  ['<b>Press</b> cooler<br><b>Hold</b> cooler, fast', '<b>Press</b> hotter<br><b>Hold</b> hotter, fast', '<b>Press</b> start heating<br><b>Hold</b> settings'],\n"
         "  1:  ['<b>Press</b> cooler<br><b>Hold</b> cooler, fast', '<b>Press</b> hotter<br><b>Hold</b> hotter, fast', '<b>Press</b> stop heating<br><b>Hold</b> boost'],",
-        "  0:  ['<b>Press</b> cooler<br><b>Hold</b> CH224 V', '<b>Press</b> hotter<br><b>Hold</b> CH224 V', '<b>Press</b> heat · <b>×2</b> P1-P3<br><b>Hold</b> menu'],\n"
+        "  0:  ['<b>Press</b> cooler<br><b>Hold</b> CH224 V · <b>▼+▲ 2s</b> off', '<b>Press</b> hotter<br><b>Hold</b> CH224 V · <b>▼+▲ 2s</b> off', '<b>Press</b> heat/wake · <b>×2</b> P1-P3<br><b>Hold</b> menu'],\n"
         "  1:  ['<b>Press</b> cooler<br><b>Hold</b> -5W limit', '<b>Press</b> hotter<br><b>Hold</b> +5W limit', '<b>Press</b> stop · <b>×2</b> P1-P3<br><b>Hold</b> boost'],",
         "<b>×2</b> P1-P3",
     )
@@ -796,12 +853,12 @@ def patch_wasm_demo(fw_root: pathlib.Path) -> None:
 // IgnisOS v0.2: 3-language switcher (EN / RU / UK) for the demo page shell
 const I18N = {
   en: {
-    sub: 'Custom IronOS-based firmware for FNIRSI HS-02A by banoku — real C++ screens compiled to WebAssembly. Double-click OK for P1/P2/P3 presets, hold ▼/▲ for CH224 V (Ready) or ±5W limit (Heating).',
+    sub: 'Custom IronOS-based firmware for FNIRSI HS-02A by banoku — real C++ screens compiled to WebAssembly. Double-click OK for P1/P2/P3 presets, hold ▼/▲ for CH224 V (Ready) or ±5W limit (Heating), hold ▼+▲ 2s for Soft OFF.',
     down: '▼ Down', up: '▲ Up',
     tipOff: 'Pull the tip out', tipOn: 'Put the tip back',
     move: 'Move the iron', sndOn: 'Sound on', sndOff: 'Sound off', restart: 'Unplug and replug',
     does: {
-      0: ['<b>Press</b> cooler<br><b>Hold</b> CH224 V', '<b>Press</b> hotter<br><b>Hold</b> CH224 V', '<b>Press</b> heat · <b>×2</b> P1-P3<br><b>Hold</b> menu'],
+      0: ['<b>Press</b> cooler<br><b>Hold</b> CH224 V · <b>▼+▲ 2s</b> off', '<b>Press</b> hotter<br><b>Hold</b> CH224 V · <b>▼+▲ 2s</b> off', '<b>Press</b> heat/wake · <b>×2</b> P1-P3<br><b>Hold</b> menu'],
       1: ['<b>Press</b> cooler<br><b>Hold</b> -5W limit', '<b>Press</b> hotter<br><b>Hold</b> +5W limit', '<b>Press</b> stop · <b>×2</b> P1-P3<br><b>Hold</b> boost'],
       3: ['Wake', 'Wake', 'Wake'], 14: ['Wake', 'Wake', 'Wake'],
       4: ['Prev / less', 'Next / more', '<b>Press</b> open / save<br><b>Hold</b> back'],
@@ -809,12 +866,12 @@ const I18N = {
     },
   },
   ru: {
-    sub: 'Кастомная прошивка для FNIRSI HS-02A от banoku — реальный C++ UI в WebAssembly. Двойной OK переключает пресеты P1/P2/P3, удержание ▼/▲ меняет CH224 V (Готов) или лимит ±5W (Нагрев).',
+    sub: 'Кастомная прошивка для FNIRSI HS-02A от banoku — реальный C++ UI в WebAssembly. Двойной OK переключает пресеты P1/P2/P3, удержание ▼/▲ меняет CH224 V (Готов) или лимит ±5W (Нагрев), ▼+▲ 2с — выключение.',
     down: '▼ Вниз', up: '▲ Вверх',
     tipOff: 'Вынуть жало', tipOn: 'Вставить жало',
     move: 'Встряхнуть', sndOn: 'Звук вкл', sndOff: 'Звук выкл', restart: 'Перезагрузить',
     does: {
-      0: ['<b>Нажатие</b> ниже<br><b>Удерж.</b> CH224 V', '<b>Нажатие</b> выше<br><b>Удерж.</b> CH224 V', '<b>Наж.</b> нагрев · <b>×2</b> P1-P3<br><b>Удерж.</b> меню'],
+      0: ['<b>Нажатие</b> ниже<br><b>Удерж.</b> CH224 V · <b>▼+▲ 2с</b> выкл', '<b>Нажатие</b> выше<br><b>Удерж.</b> CH224 V · <b>▼+▲ 2с</b> выкл', '<b>Наж.</b> нагрев/пуск · <b>×2</b> P1-P3<br><b>Удерж.</b> меню'],
       1: ['<b>Нажатие</b> ниже<br><b>Удерж.</b> -5W лимит', '<b>Нажатие</b> выше<br><b>Удерж.</b> +5W лимит', '<b>Наж.</b> стоп · <b>×2</b> P1-P3<br><b>Удерж.</b> boost'],
       3: ['Разбудить', 'Разбудить', 'Разбудить'], 14: ['Разбудить', 'Разбудить', 'Разбудить'],
       4: ['Назад / меньше', 'Далее / больше', '<b>Наж.</b> откр. / сохр.<br><b>Удерж.</b> назад'],
@@ -822,12 +879,12 @@ const I18N = {
     },
   },
   uk: {
-    sub: 'Кастомна прошивка для FNIRSI HS-02A від banoku — реальний C++ UI у WebAssembly. Подвійний OK перемикає пресети P1/P2/P3, утримання ▼/▲ змінює CH224 V (Готово) або ліміт ±5W (Нагрів).',
+    sub: 'Кастомна прошивка для FNIRSI HS-02A від banoku — реальний C++ UI у WebAssembly. Подвійний OK перемикає пресети P1/P2/P3, утримання ▼/▲ змінює CH224 V (Готово) або ліміт ±5W (Нагрів), ▼+▲ 2с — вимкнення.',
     down: '▼ Вниз', up: '▲ Вгору',
     tipOff: 'Вийняти жало', tipOn: 'Вставити жало',
     move: 'Струснути', sndOn: 'Звук увімк', sndOff: 'Звук вимк', restart: 'Перезавантажити',
     does: {
-      0: ['<b>Натиск</b> нижче<br><b>Утрим.</b> CH224 V', '<b>Натиск</b> вище<br><b>Утрим.</b> CH224 V', '<b>Нат.</b> нагрів · <b>×2</b> P1-P3<br><b>Утрим.</b> меню'],
+      0: ['<b>Натиск</b> нижче<br><b>Утрим.</b> CH224 V · <b>▼+▲ 2с</b> вимк', '<b>Натиск</b> вище<br><b>Утрим.</b> CH224 V · <b>▼+▲ 2с</b> вимк', '<b>Нат.</b> нагрів/пуск · <b>×2</b> P1-P3<br><b>Утрим.</b> меню'],
       1: ['<b>Натиск</b> нижче<br><b>Утрим.</b> -5W ліміт', '<b>Натиск</b> вище<br><b>Утрим.</b> +5W ліміт', '<b>Нат.</b> стоп · <b>×2</b> P1-P3<br><b>Утрим.</b> boost'],
       3: ['Розбудити', 'Розбудити', 'Розбудити'], 14: ['Розбудити', 'Розбудити', 'Розбудити'],
       4: ['Назад / менше', 'Далі / більше', '<b>Нат.</b> відкр. / збер.<br><b>Утрим.</b> назад'],
