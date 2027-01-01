@@ -866,12 +866,12 @@ export function IronCanvasScreen({ state }: IronCanvasScreenProps) {
         if (atTarget) {
           cardBg = theme.holdBg;
           cardBorder = theme.holdBorder;
-          statusLabel = ru ? 'НАГРЕВ' : 'HEAT';
+          statusLabel = ru ? 'УДЕРЖ.' : 'HOLD';
           labelColor = theme.holdText;
         } else {
           cardBg = theme.heatBg;
           cardBorder = theme.heatBorder;
-          statusLabel = ru ? 'РАЗГОН' : 'RAMP';
+          statusLabel = ru ? 'НАГРЕВ' : 'HEAT';
           labelColor = theme.heatText;
         }
       } else if (isHotIdle) {
@@ -1077,7 +1077,7 @@ export function IronCanvasScreen({ state }: IronCanvasScreenProps) {
       width={W}
       height={H}
       className="pixelated block w-full max-w-[640px] aspect-[2/1] rounded-md bg-[#070A0F]"
-      aria-label="Симулятор экрана ST7735S 160x80 прошивки IgnisOS v0.1 для FNIRSI HS-02A"
+      aria-label="Симулятор экрана ST7735S 160x80 прошивки IgnisOS v0.2 для FNIRSI HS-02A"
     />
   );
 }

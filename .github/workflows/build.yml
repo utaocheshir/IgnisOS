@@ -1,4 +1,4 @@
-name: Build IgnisOS v0.1
+name: Build IgnisOS v0.2
 
 on:
   push:
@@ -92,7 +92,7 @@ jobs:
             echo "Cloned coldjunction/IronOS-HS02A (hs02a-custom) into _firmware"
           fi
 
-      - name: Apply IgnisOS v0.1 metadata patch
+      - name: Apply IgnisOS v0.2 firmware patch
         run: |
           if [ -f scripts/apply_ignisos_patches.py ]; then
             python3 scripts/apply_ignisos_patches.py "${{ steps.fw.outputs.root }}"
@@ -105,10 +105,10 @@ jobs:
 
           echo "=== Building HS02 EN ==="
           make -C "$FW_ROOT/source" model=HS02 firmware-EN -j"$(nproc)"
-          cp "$FW_ROOT/source/Hexfile/HS02_EN_firmware.bin" artifacts/IgnisOS_v0.1_HS02A_EN_firmware.bin
-          cp "$FW_ROOT/source/Hexfile/HS02_EN.hex" artifacts/IgnisOS_v0.1_HS02A_EN.hex || true
+          cp "$FW_ROOT/source/Hexfile/HS02_EN_firmware.bin" artifacts/IgnisOS_v0.2_HS02A_EN_firmware.bin
+          cp "$FW_ROOT/source/Hexfile/HS02_EN.hex" artifacts/IgnisOS_v0.2_HS02A_EN.hex || true
 
-          echo "### IgnisOS v0.1 HS-02A Firmware Build" >> "$GITHUB_STEP_SUMMARY"
+          echo "### IgnisOS v0.2 HS-02A Firmware Build" >> "$GITHUB_STEP_SUMMARY"
           echo '```text' >> "$GITHUB_STEP_SUMMARY"
           arm-none-eabi-size "$FW_ROOT/source/Hexfile/HS02_EN.elf" | tee -a "$GITHUB_STEP_SUMMARY" || true
           echo '```' >> "$GITHUB_STEP_SUMMARY"
@@ -128,7 +128,7 @@ jobs:
 
           echo "=== Building HS02 RU (optional) ==="
           if make -C "$FW_ROOT/source" model=HS02 firmware-RU -j"$(nproc)"; then
-            cp "$FW_ROOT/source/Hexfile/HS02_RU_firmware.bin" artifacts/IgnisOS_v0.1_HS02A_RU_firmware.bin
+            cp "$FW_ROOT/source/Hexfile/HS02_RU_firmware.bin" artifacts/IgnisOS_v0.2_HS02A_RU_firmware.bin
             echo '```text' >> "$GITHUB_STEP_SUMMARY"
             arm-none-eabi-size "$FW_ROOT/source/Hexfile/HS02_RU.elf" | tee -a "$GITHUB_STEP_SUMMARY" || true
             echo '```' >> "$GITHUB_STEP_SUMMARY"
@@ -145,7 +145,7 @@ jobs:
       - name: Upload firmware .bin & demo artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: IgnisOS-v0.1-HS02A-firmware
+          name: IgnisOS-v0.2-HS02A-firmware
           path: artifacts/
           if-no-files-found: error
 

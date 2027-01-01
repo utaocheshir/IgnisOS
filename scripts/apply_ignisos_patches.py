@@ -125,8 +125,8 @@ def patch_wash_font(fw_root: pathlib.Path, ignis_cpp: pathlib.Path) -> None:
         for ch in all_chars
     )
     old = 'BASE_CHARS = " 0123456789.DCVTPWms" "AGEILZz" "NORS" "H"  # NORS: "NO TIP" / "INSERT TIP", H: "HEATING"'
-    new = f'BASE_CHARS = "{escaped}"  # IgnisOS v0.1 ({len(all_chars)} glyphs EN/RU/UK)'
-    marker = "# IgnisOS v0.1 ("
+    new = f'BASE_CHARS = "{escaped}"  # IgnisOS v0.2 ({len(all_chars)} glyphs EN/RU/UK)'
+    marker = "# IgnisOS v0.2 ("
     replace_once(wf, old, new, marker)
 
 
@@ -138,17 +138,17 @@ def patch_configuration(fw_root: pathlib.Path) -> None:
         print("  [skip] configuration.h: already patched")
         return
     block = f"""
-// --- IgnisOS v0.1 branding metadata ---
+// --- IgnisOS v0.2 branding metadata ---
 #ifndef {marker}
 #define {marker} 1
 #define IGNISOS_NAME        "IgnisOS"
-#define IGNISOS_VERSION     "v0.1"
+#define IGNISOS_VERSION     "v0.2"
 #define IGNISOS_AUTHOR      "banoku"
 #define IGNISOS_DESCRIPTION "Custom IronOS-based firmware for FNIRSI HS-02A"
 #endif
 """
     cfg.write_text(text.rstrip() + "\n" + block, encoding="utf-8")
-    print("  [ok]   configuration.h: added IgnisOS v0.1 metadata")
+    print("  [ok]   configuration.h: added IgnisOS v0.2 metadata")
 
 
 def patch_translation_en(fw_root: pathlib.Path) -> None:
@@ -181,9 +181,21 @@ def patch_settings_constants(fw_root: pathlib.Path) -> None:
     )
     replace_once(
         sc,
+        "    {                     0,                                                                     1,                 1,           COOLING_TEMP_BLINK}, // CoolingTempBlink",
+        "    {                     0,                                                                 65535,                 1,                         7967}, // CoolingTempBlink (IgnisOS KU/K offsets)",
+        "(IgnisOS KU/K offsets)",
+    )
+    replace_once(
+        sc,
         "    {                     0,                                                                     1,                 1,                DETAILED_IDLE}, // DetailedIDLE",
-        "    {                     0,                                                                    61,                 1,                           31}, // DetailedIDLE (IgnisOS tip offset+31)",
-        "(IgnisOS tip offset+31)",
+        "    {                     0,                                                                 65535,                 1,                         7967}, // DetailedIDLE (IgnisOS B/C2 offsets)",
+        "(IgnisOS B/C2 offsets)",
+    )
+    replace_once(
+        sc,
+        "    {                     0,                                                                     1,                 1,           DETAILED_SOLDERING}, // DetailedSoldering",
+        "    {                     0,                                                                 65535,                 1,                         7967}, // DetailedSoldering (IgnisOS I/JS offsets)",
+        "(IgnisOS I/JS offsets)",
     )
     replace_once(
         sc,
@@ -200,8 +212,8 @@ def patch_settings_constants(fw_root: pathlib.Path) -> None:
     replace_once(
         sc,
         "    {                     0, (tipType_t::TIP_TYPE_MAX - 1) > 0 ? (tipType_t::TIP_TYPE_MAX - 1) : 0,                 1,                            0}, // SolderingTipType",
-        "    {                     0,                                                                     2,                 1,                            0}, // SolderingTipType (IgnisOS BC2/K/ILS)",
-        "(IgnisOS BC2/K/ILS)",
+        "    {                     0,                                                                     5,                 1,                            1}, // SolderingTipType (IgnisOS B/C2/I/JS/KU/K)",
+        "(IgnisOS B/C2/I/JS/KU/K)",
     )
     replace_once(
         sc,
@@ -262,6 +274,16 @@ def patch_gui_thread(fw_root: pathlib.Path) -> None:
     )
     replace_once(
         gt,
+        """    if (currentOperatingMode == OperatingMode::Soldering) {
+      setBuzzer(false); // a beep that started just before leaving would otherwise never be ended
+    }""",
+        """    if (currentOperatingMode == OperatingMode::Soldering) {
+      // IgnisOS v0.2: sound sequencer finishes the exit cue automatically
+    }""",
+        "sound sequencer finishes the exit cue",
+    )
+    replace_once(
+        gt,
         """  if (!nativeStartupLogo) {
     Display::refresh();
   }""",
@@ -270,8 +292,11 @@ def patch_gui_thread(fw_root: pathlib.Path) -> None:
 #if defined(LCD_160x80) && defined(HS02_THEME_CARD)
     ignisPostRefreshOverlay();
 #endif
-  }""",
-        "ignisPostRefreshOverlay();",
+  }
+#if defined(LCD_160x80) && defined(HS02_THEME_CARD)
+  ignisUpdateBuzzer();
+#endif""",
+        "ignisUpdateBuzzer();",
     )
 
 
@@ -348,16 +373,18 @@ def patch_bsp(fw_root: pathlib.Path) -> None:
 #endif""",
         """void showBootLogo(void) {
 #ifdef HS02_THEME_CARD
-  // IgnisOS v0.1 boot splash (1.5 s) before entering the Ready screen.
+  // IgnisOS v0.2 boot splash (1.5 s) + ascending monophonic startup jingle.
   extern void ignisDrawBootSplash(void);
+  extern void ignisPlayBootJingle(void);
   ignisDrawBootSplash();
   LCD::refresh(true);
   vTaskDelay(TICKS_SECOND / 60);
   LCD::setBrightness(getSettingValue(SettingsOptions::DisplayBrightness));
-  vTaskDelay(15 * TICKS_100MS);
+  ignisPlayBootJingle();
+  vTaskDelay(11 * TICKS_100MS);
   return;
 #endif""",
-        "ignisDrawBootSplash()",
+        "ignisPlayBootJingle();",
     )
     replace_once(
         bsp,
@@ -490,10 +517,12 @@ static TickType_t ignisHomePendingOkAt = 0;""",
   if (buttons == BUTTON_OK_SHORT) {
     if (ignisFaultLatched) {
       ignisTryClearFault();
+      ignisPlaySound(IGNIS_SFX_CLICK);
       return OperatingMode::HomeScreen;
     }
     if (ignisWaitOkActive) {
       ignisWaitOkActive = false;
+      ignisPlaySound(IGNIS_SFX_CLICK);
       return OperatingMode::HomeScreen;
     }
     if (ignisHomePendingOkAt != 0) {
@@ -508,6 +537,7 @@ static TickType_t ignisHomePendingOkAt = 0;""",
     ignisHomePendingOkAt = 0;
     hs02SaveSetTemperatureIfDue(true);
     hs02MenuWaitForRelease = true; // the button is still down when the menu takes over
+    ignisPlaySound(IGNIS_SFX_CLICK);
     cxt->transitionMode    = TransitionAnimation::None;
     return OperatingMode::SettingsMenu;
   }
@@ -518,6 +548,7 @@ static TickType_t ignisHomePendingOkAt = 0;""",
     ignisHomePendingOkAt = 0;
     if (!ignisFaultLatched && !ignisWaitOkActive && !isTipDisconnected()) {
       hs02SaveSetTemperatureIfDue(true);
+      ignisPlaySound(IGNIS_SFX_START);
       cxt->transitionMode = TransitionAnimation::None;
       return OperatingMode::Soldering;
     }
@@ -608,6 +639,7 @@ static TickType_t ignisSolderPendingOkAt = 0;""",
       ignisSolderPendingOkAt = 0;
       ignisKeysLocked        = false;
       hs02SaveSetTemperatureIfDue(true);
+      ignisPlaySound(IGNIS_SFX_STOP);
       cxt->transitionMode = TransitionAnimation::None;
       return OperatingMode::HomeScreen;
     }
@@ -624,11 +656,13 @@ static TickType_t ignisSolderPendingOkAt = 0;""",
     ignisSolderPendingOkAt = 0;
     ignisKeysLocked        = false;
     hs02SaveSetTemperatureIfDue(true);
+    ignisPlaySound(IGNIS_SFX_STOP);
     cxt->transitionMode = TransitionAnimation::None; // colour screen to colour screen: a hard cut
     return OperatingMode::HomeScreen;
   case BUTTON_OK_LONG:
     ignisSolderPendingOkAt = 0;
     if (getSettingValue(SettingsOptions::BoostTemp)) {
+      if (!cxt->scratch_state.state2) ignisPlaySound(IGNIS_SFX_BOOST);
       cxt->scratch_state.state2 = 1;
     }
     break;
@@ -647,6 +681,30 @@ static TickType_t ignisSolderPendingOkAt = 0;""",
     }
     break;""",
         "ignisStepPowerLimit((buttons",
+    )
+    replace_once(
+        sol,
+        """    if (!cxt->scratch_state.state5 || currentTempTargetDegC >= (TemperatureType_t)cxt->scratch_state.state6 + 20) {
+      setBuzzer(true);
+      cxt->scratch_state.state3 = xTaskGetTickCount() + TICKS_SECOND / 3;
+      cxt->scratch_state.state5 = true;
+      cxt->scratch_state.state6 = (uint16_t)currentTempTargetDegC;
+    }""",
+        """    if (!cxt->scratch_state.state5 || currentTempTargetDegC >= (TemperatureType_t)cxt->scratch_state.state6 + 20) {
+      ignisPlaySound(IGNIS_SFX_TARGET);
+      cxt->scratch_state.state3 = 0;
+      cxt->scratch_state.state5 = true;
+      cxt->scratch_state.state6 = (uint16_t)currentTempTargetDegC;
+    }""",
+        "ignisPlaySound(IGNIS_SFX_TARGET);",
+    )
+    replace_once(
+        sol,
+        """  if (cxt->scratch_state.state3 != 0 && xTaskGetTickCount() >= cxt->scratch_state.state3) {
+    setBuzzer(false);
+  }""",
+        """  // IgnisOS v0.2: ignisUpdateBuzzer() handles note duration & silencing""",
+        "ignisUpdateBuzzer() handles note duration",
     )
 
 
@@ -673,17 +731,19 @@ def patch_wasm_demo(fw_root: pathlib.Path) -> None:
             """void showBootLogo(void) { // as Core/BSP/Fnirsi/BSP.cpp
 #ifdef HS02_THEME_CARD
   extern void ignisDrawBootSplash(void);
+  extern void ignisPlayBootJingle(void);
   ignisDrawBootSplash();
   LCD::refresh(true);
   vTaskDelay(TICKS_SECOND / 60);
   LCD::setBrightness(getSettingValue(SettingsOptions::DisplayBrightness));
-  vTaskDelay(TICKS_SECOND * 3 / 2);
+  ignisPlayBootJingle();
+  vTaskDelay(TICKS_SECOND * 11 / 10);
   return;
 #endif""",
-            "ignisDrawBootSplash()",
+            "ignisPlayBootJingle();",
         )
 
-    # 2. page.html: full IgnisOS v0.1 rebrand + 3-language (EN / RU / UK) demo shell switcher
+    # 2. page.html: full IgnisOS v0.2 rebrand + 3-language (EN / RU / UK) demo shell switcher
     pg = fw_root / "tools/hs02-card-demo/page.html"
     if not pg.exists():
         return
@@ -691,8 +751,8 @@ def patch_wasm_demo(fw_root: pathlib.Path) -> None:
     replace_once(
         pg,
         "<title>HS-02A card theme demo</title>",
-        "<title>IgnisOS v0.1 — HS-02A Firmware Demo</title>",
-        "IgnisOS v0.1 — HS-02A Firmware Demo",
+        "<title>IgnisOS v0.2 — HS-02A Firmware Demo</title>",
+        "IgnisOS v0.2 — HS-02A Firmware Demo",
     )
     replace_once(
         pg,
@@ -704,7 +764,7 @@ def patch_wasm_demo(fw_root: pathlib.Path) -> None:
         pg,
         "<h1>HS-02A card theme</h1>\n  <p class=\"sub\">The firmware's real screens and menus, running in your browser. Press the three buttons as you would on the iron; hold one for a long press.</p>",
         """<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
-    <h1 style="margin:0">IgnisOS v0.1</h1>
+    <h1 style="margin:0">IgnisOS v0.2</h1>
     <div id="langBar" style="display:flex;gap:4px">
       <button type="button" data-lang="en" style="padding:4px 8px;font-size:11px;border-radius:6px;border:1px solid #334155;background:#0f172a;color:#cbd5e1;cursor:pointer">EN</button>
       <button type="button" data-lang="ru" style="padding:4px 8px;font-size:11px;border-radius:6px;border:1px solid #334155;background:#0f172a;color:#cbd5e1;cursor:pointer">RU</button>
@@ -725,7 +785,7 @@ def patch_wasm_demo(fw_root: pathlib.Path) -> None:
     replace_once(
         pg,
         '<a href="https://github.com/coldjunction/IronOS-HS02A">Firmware and guide on GitHub</a>.',
-        '<a href="https://github.com/utaocheshir/IgnisOS">IgnisOS v0.1 on GitHub</a> (based on IronOS / coldjunction).',
+        '<a href="https://github.com/utaocheshir/IgnisOS">IgnisOS v0.2 on GitHub</a> (based on IronOS / coldjunction).',
         "https://github.com/utaocheshir/IgnisOS",
     )
     replace_once(

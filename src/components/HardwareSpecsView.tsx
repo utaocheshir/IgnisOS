@@ -157,7 +157,7 @@ export function HardwareSpecsView() {
               форк coldjunction).
             </li>
             <li>
-              Индивидуальные поправки для других жал (<span className="font-mono">K / BC2 / ILS</span>)
+              Индивидуальные поправки для других жал (<span className="font-mono">B / C2 / I / JS / KU / K</span>)
               замерьте термометром FG-100 или припоем Sn45/Pb55 (183/227 °C) и запишите в слоты.
             </li>
           </ol>

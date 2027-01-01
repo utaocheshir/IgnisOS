@@ -5,10 +5,9 @@
 #include <stdint.h>
 
 // ---------------------------------------------------------------------------
-// IgnisOS v0.1 — Standalone UI & Control Layer for FNIRSI HS-02A
+// IgnisOS v0.2 — Standalone UI & Control Layer for FNIRSI HS-02A
 // Author: banoku  |  License: GPL-3.0
 // Based on Ralim/IronOS & coldjunction/IronOS-HS02A (low-level BSP/PID/Flash)
-// Sync: IgnisOS v0.1 standalone UI layer (EN/RU/UK, 4 themes, 5-category menu)
 // ---------------------------------------------------------------------------
 
 enum IgnisLang : uint8_t {
@@ -31,6 +30,17 @@ enum IgnisOverlay : uint8_t {
   IGNIS_OV_PRESET  = 3,
 };
 
+enum IgnisSound : uint8_t {
+  IGNIS_SFX_NONE   = 0,
+  IGNIS_SFX_CLICK  = 1,
+  IGNIS_SFX_START  = 2,
+  IGNIS_SFX_STOP   = 3,
+  IGNIS_SFX_STEP   = 4,
+  IGNIS_SFX_BOOST  = 5,
+  IGNIS_SFX_TARGET = 6,
+  IGNIS_SFX_FAULT  = 7,
+};
+
 // Shared IgnisOS runtime state
 extern uint8_t ignisPresetIdx;
 extern bool    ignisKeysLocked;
@@ -46,13 +56,20 @@ uint16_t ignisGetPresetC(uint8_t idx);
 void     ignisSetPresetC(uint8_t idx, uint16_t tempC);
 uint8_t  ignisGetPdVoltage(void);
 void     ignisSetPdVoltage(uint8_t volts);
-uint8_t  ignisGetTipProfile(void);
+uint8_t  ignisGetTipProfile(void); // 0=B, 1=C2, 2=I, 3=JS, 4=KU, 5=K
 int8_t   ignisGetTipOffsetC(void);
+int8_t   ignisGetTipOffsetFor(uint8_t tipIdx);
 uint8_t  ignisGetOverheatLimitC(void);
 bool     ignisIsContactAlarmOn(void);
+bool     ignisIsLowVoltageAllowed(void);
 bool     ignisIsAnimOn(void);
-uint16_t ignisCalcSafeWatts(uint8_t volts, uint8_t tipIdx);
+uint16_t ignisCalcSafeWatts(uint8_t volts);
 uint16_t ignisMenuAccent565(void);
+
+// Monophonic piezo sound cues (respects BuzzerEnabled)
+void ignisPlaySound(IgnisSound sfx);
+void ignisUpdateBuzzer(void);
+void ignisPlayBootJingle(void);
 
 // Transient modal overlays (centered cards over Ready / Heating)
 void ignisShowVoltageOverlay(uint8_t volts, uint16_t autoWatts);

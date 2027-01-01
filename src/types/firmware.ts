@@ -1,5 +1,5 @@
 export const FW_NAME = 'IgnisOS';
-export const FW_VERSION = 'v0.1';
+export const FW_VERSION = 'v0.2';
 export const FW_AUTHOR = 'banoku';
 export const FW_DESCRIPTION = 'Custom IronOS-based firmware for FNIRSI HS-02A';
 
@@ -33,7 +33,7 @@ export type PowerSourceId =
   | 'usb5'
   | 'weakSag';
 
-export type TipProfileId = 'K' | 'BC2' | 'ILS';
+export type TipProfileId = 'B' | 'C2' | 'I' | 'JS' | 'KU' | 'K';
 
 export type MenuCategoryId = 'power' | 'safety' | 'display' | 'calibration' | 'system';
 
@@ -83,6 +83,7 @@ export interface FirmwareSettings {
   voltageDiv: number;
   contactAlarmEnabled: boolean;
   mcuOverheatAlarmC: number;
+  lowVoltageAllowed: boolean;
   powerPulseW: number;
   powerPulseDelaySec: number;
   powerPulseDurationMs: number;
@@ -359,28 +360,52 @@ export const POWER_SOURCES: PowerSourceProfile[] = [
 
 export const TIP_PROFILES: TipProfile[] = [
   {
-    id: 'K',
-    name: 'C245-K (топорик)',
-    resistanceOhm: 2.2,
-    thermalMassFactor: 1.35,
+    id: 'B',
+    name: 'C245-B (конус)',
+    resistanceOhm: 2.4,
+    thermalMassFactor: 0.95,
     defaultOffsetC: 0,
-    note: 'Высокая теплоёмкость, макс. ток — оптимален для полигонов и разъёмов XT60.',
+    note: 'Универсальный конус (~2.4 Ом). Индивидуальная поправка на теплоотдачу задаётся в меню.',
   },
   {
-    id: 'BC2',
-    name: 'C245-BC2 (скос)',
-    resistanceOhm: 2.5,
+    id: 'C2',
+    name: 'C245-C2 (скос)',
+    resistanceOhm: 2.4,
     thermalMassFactor: 1.0,
     defaultOffsetC: 0,
-    note: 'Универсальное жало для повседневной пайки (типовое сопротивление 2.5 Ом).',
+    note: 'Классический скос для повседневной пайки (~2.4 Ом).',
   },
   {
-    id: 'ILS',
-    name: 'C245-ILS (тонкое)',
-    resistanceOhm: 2.8,
+    id: 'I',
+    name: 'C245-I (игла)',
+    resistanceOhm: 2.4,
     thermalMassFactor: 0.72,
     defaultOffsetC: 0,
-    note: 'Малая масса: быстрее греется, но требует аккуратной поправки температуры.',
+    note: 'Тонкое жало (~2.4 Ом): малая теплоёмкость, может требовать +offset.',
+  },
+  {
+    id: 'JS',
+    name: 'C245-JS (изогнутое)',
+    resistanceOhm: 2.4,
+    thermalMassFactor: 0.78,
+    defaultOffsetC: 0,
+    note: 'Изогнутый кончик для SMD (~2.4 Ом): удобен под микроскопом.',
+  },
+  {
+    id: 'KU',
+    name: 'C245-KU (малый нож)',
+    resistanceOhm: 2.4,
+    thermalMassFactor: 1.2,
+    defaultOffsetC: 0,
+    note: 'Компактный нож (~2.4 Ом): хороший баланс манёвренности и прогрева.',
+  },
+  {
+    id: 'K',
+    name: 'C245-K (топорик)',
+    resistanceOhm: 2.4,
+    thermalMassFactor: 1.35,
+    defaultOffsetC: 0,
+    note: 'Массивный топорик (~2.4 Ом): для полигонов и разъёмов XT60.',
   },
 ];
 
@@ -416,13 +441,14 @@ export const DEFAULT_SETTINGS: FirmwareSettings = {
   sleepTimeoutSec: 50,
   shutdownTimeoutMin: 10,
   boostTempC: 420,
-  activeTip: 'BC2',
-  tipOffsetsC: { K: 0, BC2: 0, ILS: 0 },
+  activeTip: 'C2',
+  tipOffsetsC: { B: 0, C2: 0, I: 0, JS: 0, KU: 0, K: 0 },
   cal100Uv: null,
   cjcOffsetUv: 0,
   voltageDiv: 540,
   contactAlarmEnabled: true,
   mcuOverheatAlarmC: 70,
+  lowVoltageAllowed: false,
   powerPulseW: 0,
   powerPulseDelaySec: 10,
   powerPulseDurationMs: 250,
@@ -654,6 +680,14 @@ export const MENU_ITEMS: MenuItemDef[] = [
       mcuOverheatAlarmC: Math.max(55, Math.min(85, s.mcuOverheatAlarmC + dir * 5)),
     }),
   },
+  {
+    id: 'lowVoltageAllowed',
+    category: 'safety',
+    label: { ru: 'Ниже 9В (Undervoltage)', en: 'Undervoltage (<9V)' },
+    getValue: (s) => (s.lowVoltageAllowed ? (s.language === 'ru' ? 'Вкл' : 'On') : s.language === 'ru' ? 'Выкл' : 'Off'),
+    isCycle: true,
+    adjust: (s) => ({ ...s, lowVoltageAllowed: !s.lowVoltageAllowed }),
+  },
 
   // ---- 3. DISPLAY & CONTROLS ----
   {
@@ -750,7 +784,7 @@ export const MENU_ITEMS: MenuItemDef[] = [
     label: { ru: 'Профиль жала C245', en: 'C245 tip profile' },
     getValue: (s) => `${s.activeTip}`,
     adjust: (s, dir) => {
-      const order: TipProfileId[] = ['K', 'BC2', 'ILS'];
+      const order: TipProfileId[] = ['B', 'C2', 'I', 'JS', 'KU', 'K'];
       const idx = order.indexOf(s.activeTip);
       return { ...s, activeTip: order[(idx + dir + order.length) % order.length] };
     },

@@ -15,9 +15,10 @@
 extern bool hs02MenuWaitForRelease;
 extern void hs02SaveSetTemperatureIfDue(bool now);
 bool        hs02GetFactoryTipCal(uint32_t &a140, uint32_t &a240, uint32_t &a340);
+void        setBuzzerTone(uint16_t hz); // BSP.cpp / demo_host.cpp
 
 // ---------------------------------------------------------------------------
-// 1. Shared IgnisOS v0.1 runtime state (standalone UI engine, EN/RU/UK)
+// 1. Shared IgnisOS v0.2 runtime state (standalone UI engine, EN/RU/UK)
 // ---------------------------------------------------------------------------
 uint8_t ignisPresetIdx    = 0;
 bool    ignisKeysLocked   = false;
@@ -181,18 +182,38 @@ void ignisSetPdVoltage(uint8_t volts) {
 
 uint8_t ignisGetTipProfile(void) {
   const uint16_t v = getSettingValue(SettingsOptions::SolderingTipType);
-  return v <= 2 ? (uint8_t)v : 0; // 0=BC2, 1=K, 2=ILS
+  return v < 6 ? (uint8_t)v : 1; // 0=B, 1=C2, 2=I, 3=JS, 4=KU, 5=K (default C2)
 }
 
-int8_t ignisGetTipOffsetC(void) {
-  const uint16_t raw = getSettingValue(SettingsOptions::DetailedIDLE);
+static SettingsOptions tipOffsetSlot(uint8_t tipIdx) {
+  if (tipIdx < 2) return SettingsOptions::DetailedIDLE;       // B, C2
+  if (tipIdx < 4) return SettingsOptions::DetailedSoldering;  // I, JS
+  return SettingsOptions::CoolingTempBlink;                   // KU, K
+}
+
+int8_t ignisGetTipOffsetFor(uint8_t tipIdx) {
+  if (tipIdx >= 6) tipIdx = 0;
+  const uint16_t packed = getSettingValue(tipOffsetSlot(tipIdx));
+  const uint8_t  raw    = (tipIdx & 1) ? (uint8_t)((packed >> 8) & 0xFF) : (uint8_t)(packed & 0xFF);
   if (raw == 0 || raw > 61) return 0;
   return (int8_t)((int16_t)raw - 31);
 }
-static void ignisSetTipOffsetC(int8_t off) {
+
+int8_t ignisGetTipOffsetC(void) { return ignisGetTipOffsetFor(ignisGetTipProfile()); }
+
+static void ignisSetTipOffsetFor(uint8_t tipIdx, int8_t off) {
+  if (tipIdx >= 6) tipIdx = 0;
   if (off < -30) off = -30;
   if (off > 30) off = 30;
-  setSettingValue(SettingsOptions::DetailedIDLE, (uint16_t)(off + 31));
+  const SettingsOptions slot   = tipOffsetSlot(tipIdx);
+  uint16_t              packed = getSettingValue(slot);
+  const uint8_t         enc    = (uint8_t)(off + 31);
+  if (tipIdx & 1) {
+    packed = (uint16_t)((packed & 0x00FFU) | ((uint16_t)enc << 8));
+  } else {
+    packed = (uint16_t)((packed & 0xFF00U) | enc);
+  }
+  setSettingValue(slot, packed);
 }
 
 uint8_t ignisGetOverheatLimitC(void) {
@@ -201,22 +222,92 @@ uint8_t ignisGetOverheatLimitC(void) {
 }
 
 bool ignisIsContactAlarmOn(void) { return getSettingValue(SettingsOptions::HallEffectSensitivity) == 0; }
+bool ignisIsLowVoltageAllowed(void) { return getSettingValue(SettingsOptions::LowVoltageAllowed) != 0; }
 bool ignisIsAnimOn(void) { return getSettingValue(SettingsOptions::AnimationLoop) == 0; }
 
-uint16_t ignisCalcSafeWatts(uint8_t volts, uint8_t tipIdx) {
-  // C245 R: BC2=2.5, K=2.2, ILS=2.8 -> V*V/R (scaled x10 to avoid float)
-  static const uint16_t kResX10[3] = {25, 22, 28};
-  const uint16_t        rx10       = kResX10[tipIdx < 3 ? tipIdx : 0];
-  const uint32_t        resW       = ((uint32_t)volts * volts * 10U) / rx10;
-  const uint32_t        pdA        = (volts == 20) ? 5U : 3U;
-  const uint32_t        pdW        = (uint32_t)volts * pdA;
-  uint32_t              out        = resW < pdW ? resW : pdW;
+uint16_t ignisCalcSafeWatts(uint8_t volts) {
+  // All standard C245 HS-02A tips share ~2.4 Ohm nominal resistance (scaled x10 to avoid float)
+  constexpr uint16_t kNominalRx10 = 24;
+  const uint32_t     resW         = ((uint32_t)volts * volts * 10U) / kNominalRx10;
+  const uint32_t     pdA          = (volts == 20) ? 5U : 3U;
+  const uint32_t     pdW          = (uint32_t)volts * pdA;
+  uint32_t           out          = resW < pdW ? resW : pdW;
   if (out > 100) out = 100;
   if (out < 5) out = 5;
   return (uint16_t)out;
 }
 
 uint16_t ignisMenuAccent565(void) { return curTheme().menu[kAccent]; }
+
+// ---------------------------------------------------------------------------
+// 3b. Monophonic Piezo Sound Sequencer (non-blocking, works on HW & WASM)
+// ---------------------------------------------------------------------------
+struct IgnisNote {
+  uint16_t hz;
+  uint16_t ms;
+};
+
+static const IgnisNote kSeqBoot[]   = {{523, 75}, {659, 75}, {784, 75}, {1047, 130}, {0, 0}};
+static const IgnisNote kSeqClick[]  = {{1047, 22}, {0, 0}};
+static const IgnisNote kSeqStart[]  = {{659, 45}, {880, 65}, {0, 0}};
+static const IgnisNote kSeqStop[]   = {{784, 45}, {523, 65}, {0, 0}};
+static const IgnisNote kSeqStep[]   = {{1175, 38}, {0, 0}};
+static const IgnisNote kSeqBoost[]  = {{988, 40}, {1319, 65}, {0, 0}};
+static const IgnisNote kSeqTarget[] = {{880, 55}, {1175, 95}, {0, 0}};
+static const IgnisNote kSeqFault[]  = {{440, 110}, {0, 40}, {880, 110}, {0, 40}, {440, 130}, {0, 0}};
+
+static const IgnisNote *s_sfxSeq  = nullptr;
+static uint8_t          s_sfxIdx  = 0;
+static TickType_t       s_sfxNext = 0;
+
+void ignisPlaySound(IgnisSound sfx) {
+  if (!getSettingValue(SettingsOptions::BuzzerEnabled)) {
+    s_sfxSeq = nullptr;
+    setBuzzerTone(0);
+    return;
+  }
+  switch (sfx) {
+  case IGNIS_SFX_CLICK: s_sfxSeq = kSeqClick; break;
+  case IGNIS_SFX_START: s_sfxSeq = kSeqStart; break;
+  case IGNIS_SFX_STOP: s_sfxSeq = kSeqStop; break;
+  case IGNIS_SFX_STEP: s_sfxSeq = kSeqStep; break;
+  case IGNIS_SFX_BOOST: s_sfxSeq = kSeqBoost; break;
+  case IGNIS_SFX_TARGET: s_sfxSeq = kSeqTarget; break;
+  case IGNIS_SFX_FAULT: s_sfxSeq = kSeqFault; break;
+  default: return;
+  }
+  s_sfxIdx  = 0;
+  s_sfxNext = xTaskGetTickCount() + s_sfxSeq[0].ms;
+  setBuzzerTone(s_sfxSeq[0].hz);
+}
+
+void ignisUpdateBuzzer(void) {
+  if (!s_sfxSeq) return;
+  if (!getSettingValue(SettingsOptions::BuzzerEnabled)) {
+    s_sfxSeq = nullptr;
+    setBuzzerTone(0);
+    return;
+  }
+  const TickType_t now = xTaskGetTickCount();
+  if ((int32_t)(now - s_sfxNext) < 0) return;
+  s_sfxIdx++;
+  if (s_sfxSeq[s_sfxIdx].hz == 0 && s_sfxSeq[s_sfxIdx].ms == 0) {
+    s_sfxSeq = nullptr;
+    setBuzzerTone(0);
+    return;
+  }
+  setBuzzerTone(s_sfxSeq[s_sfxIdx].hz);
+  s_sfxNext = now + s_sfxSeq[s_sfxIdx].ms;
+}
+
+void ignisPlayBootJingle(void) {
+  if (!getSettingValue(SettingsOptions::BuzzerEnabled)) return;
+  for (uint8_t i = 0; kSeqBoot[i].ms != 0; ++i) {
+    setBuzzerTone(kSeqBoot[i].hz);
+    vTaskDelay((kSeqBoot[i].ms * TICKS_SECOND) / 1000U);
+  }
+  setBuzzerTone(0);
+}
 
 // ---------------------------------------------------------------------------
 // 4. Localized Strings (EN / RU / UK) — pure UTF-8 supported by Fusion Pixel
@@ -227,8 +318,8 @@ static inline const char *tr3(const char *en, const char *ru, const char *uk) {
 }
 
 static const char *tipShortName(uint8_t tipIdx) {
-  static const char *const kTips[3] = {"BC2", "K", "ILS"};
-  return kTips[tipIdx < 3 ? tipIdx : 0];
+  static const char *const kTips[6] = {"B", "C2", "I", "JS", "KU", "K"};
+  return kTips[tipIdx < 6 ? tipIdx : 1];
 }
 
 // ---------------------------------------------------------------------------
@@ -617,6 +708,7 @@ void ignisCyclePreset(void) {
   setSettingValue(SettingsOptions::SolderingTemp, t);
   ignisShowPresetOverlay(ignisPresetIdx, t);
   ignisFlashButtonLed();
+  ignisPlaySound(IGNIS_SFX_STEP);
   saveSettings();
 }
 
@@ -629,12 +721,13 @@ void ignisStepVoltage(bool up) {
   }
   idx = up ? (uint8_t)((idx + 1) % 4) : (uint8_t)((idx + 3) % 4);
   const uint8_t  v     = kVolts[idx];
-  const uint16_t autoW = ignisCalcSafeWatts(v, ignisGetTipProfile());
+  const uint16_t autoW = ignisCalcSafeWatts(v);
   ignisSetPdVoltage(v);
   ignisSetCh224Voltage(v);
   setSettingValue(SettingsOptions::PowerLimit, autoW);
   ignisShowVoltageOverlay(v, autoW);
   ignisFlashButtonLed();
+  ignisPlaySound(IGNIS_SFX_STEP);
   saveSettings();
 }
 
@@ -647,6 +740,7 @@ void ignisStepPowerLimit(bool up) {
   setSettingValue(SettingsOptions::PowerLimit, (uint16_t)next);
   ignisShowPowerOverlay((uint16_t)next);
   ignisFlashButtonLed();
+  ignisPlaySound(IGNIS_SFX_STEP);
 }
 
 bool ignisCheckSafetyFault(void) {
@@ -654,6 +748,9 @@ bool ignisCheckSafetyFault(void) {
   const uint8_t  limC = ignisGetOverheatLimitC();
   if (mcuC >= limC) {
     setTipPWM(0, false);
+    if (!ignisFaultLatched) {
+      ignisPlaySound(IGNIS_SFX_FAULT);
+    }
     ignisFaultLatched = true;
     return true;
   }
@@ -683,7 +780,7 @@ void ignisDrawBootSplash(void) {
   Display::fillRectColor(41, 23, 5, 4, kAccent);
   Display::fillRectColor(46, 24, 3, 2, kAccent);
   drawText("IgnisOS", 56, 15, kInk, 152);
-  drawText("v0.1 - banoku", 56, 30, kAccent, 152);
+  drawText("v0.2 - banoku", 56, 30, kAccent, 152);
   Display::fillRectColor(16, 49, 128, 6, kMuted);
   Display::fillRectColor(17, 50, 126, 4, kBg);
   Display::fillRectColor(17, 50, 98, 4, kAccent);
@@ -743,7 +840,7 @@ void ignisDrawIdleScreen(TemperatureType_t tipTemp) {
   if (ignisWaitOkActive) {
     Display::setColorPalette(th.heat);
     drawRoundedFrame(2, 2, 156, 76, kAccent);
-    drawCentered("IgnisOS v0.1", 16, kInk);
+    drawCentered("IgnisOS v0.2", 16, kInk);
     drawCentered(tr3("Press OK to start", "Нажмите OK для старта", "Натисніть OK для старту"), 38, kAccent);
     drawCentered(tipShortName(ignisGetTipProfile()), 58, kMuted);
     return;
@@ -751,7 +848,7 @@ void ignisDrawIdleScreen(TemperatureType_t tipTemp) {
 
   Display::setColorPalette(hot ? th.heat : th.ready);
   drawHeaderFrame(hot ? tr3("HOT", "ГОРЯЧО", "ГАРЯЧЕ") : tr3("READY", "ГОТОВ", "ГОТОВО"), kAccent);
-  drawText("v0.1", 62, 7, kMuted, 98);
+  drawText("v0.2", 62, 7, kMuted, 98);
   drawVoltageTop();
   drawBigTemp(disp, 11, 26, kInk);
   drawRightColumn(getSettingValue(SettingsOptions::SolderingTemp));
@@ -783,10 +880,10 @@ void ignisDrawSolderingScreen(bool boostModeOn) {
     drawHeaderFrame("BOOST", kAccent);
   } else if (atTgt) {
     Display::setColorPalette(th.hold);
-    drawHeaderFrame(tr3("HEAT", "НАГРЕВ", "НАГРІВ"), kAccent);
+    drawHeaderFrame(tr3("HOLD", "УДЕРЖ.", "УТРИМ."), kAccent);
   } else {
     Display::setColorPalette(th.heat);
-    drawHeaderFrame(tr3("RAMP", "РАЗГОН", "РОЗГІН"), kAccent);
+    drawHeaderFrame(tr3("HEAT", "НАГРЕВ", "НАГРІВ"), kAccent);
   }
 
   drawVoltageTop();
@@ -842,7 +939,7 @@ void ignisDrawSleepScreen(TemperatureType_t tipTemp) {
 void ignisDrawAboutPage(void) {
   Display::setColorPalette(curTheme().menu);
   drawRoundedFrame(1, 1, 158, 78, kAccent);
-  drawText("IgnisOS v0.1", 8, 5, kInk, 100);
+  drawText("IgnisOS v0.2", 8, 5, kInk, 100);
   drawRight("by banoku", 152, 5, kAccent);
   Display::fillRectColor(6, 18, 148, 1, kMuted);
   drawText("IronOS / coldjunction", 8, 22, kMuted, 152);
@@ -857,8 +954,8 @@ void ignisDrawAboutPage(void) {
 // ---------------------------------------------------------------------------
 // 9. Grouped 5-Category Color Menu (replaces coldjunction SettingsMenu.cpp)
 // ---------------------------------------------------------------------------
-static const uint8_t kCatCounts[5]  = {9, 7, 8, 5, 2};
-static const uint8_t kCatOffsets[5] = {0, 9, 16, 24, 29};
+static const uint8_t kCatCounts[5]  = {9, 8, 8, 5, 2};
+static const uint8_t kCatOffsets[5] = {0, 9, 17, 25, 30};
 
 static const char *catLabel(uint8_t cat) {
   switch (cat) {
@@ -903,7 +1000,7 @@ static void catShortValue(uint8_t cat, char *buf) {
     buf[k] = '\0';
     break;
   default:
-    for (const char *s = "v0.1"; *s; ++s) buf[k++] = *s;
+    for (const char *s = "v0.2"; *s; ++s) buf[k++] = *s;
     buf[k] = '\0';
     break;
   }
@@ -921,7 +1018,7 @@ static const char *itemLabel(uint8_t gid) {
   case 6: return tr3("Power limit", "Лимит мощн.", "Ліміт потуж.");
   case 7: return tr3("Boost temp", "Темп. Boost", "Темп. Boost");
   case 8: return tr3("Power pulse", "Power Pulse", "Power Pulse");
-  // 9..15: Sleep & Safety
+  // 9..16: Sleep & Safety
   case 9: return tr3("Sleep temp", "Темп. сна", "Темп. сну");
   case 10: return tr3("Sleep time", "Таймер сна", "Таймер сну");
   case 11: return tr3("Shutdown", "Автовыкл.", "Автовимк.");
@@ -929,23 +1026,24 @@ static const char *itemLabel(uint8_t gid) {
   case 13: return tr3("Lock buttons", "Блокировка", "Блокування");
   case 14: return tr3("Contact cutoff", "Защита Ом", "Захист Ом");
   case 15: return tr3("Board overheat", "Перегрев платы", "Перегрів плати");
-  // 16..23: UI & Controls
-  case 16: return tr3("Language", "Язык", "Мова");
-  case 17: return tr3("Color theme", "Тема", "Тема");
-  case 18: return tr3("Orientation", "Ориентация", "Орієнтація");
-  case 19: return tr3("Swap < >", "Смена < >", "Зміна < >");
-  case 20: return tr3("Brightness", "Яркость", "Яскравість");
-  case 21: return tr3("Key light", "Подсветка", "Підсвітка");
-  case 22: return tr3("Buzzer", "Звук", "Звук");
-  case 23: return tr3("Animations", "Анимации", "Анімації");
-  // 24..28: Calibration & Tips
-  case 24: return tr3("Tip profile", "Жало C245", "Жало C245");
-  case 25: return tr3("Tip offset", "Поправка", "Поправка");
-  case 26: return tr3("Voltage div", "Делитель V", "Дільник V");
-  case 27: return tr3("Units", "Единицы", "Одиниці");
-  case 28: return tr3("Calibrate CJC", "Калибр. CJC", "Калібр. CJC");
-  // 29..30: System
-  case 29: return tr3("About IgnisOS", "О прошивке", "Про прошивку");
+  case 16: return tr3("Undervoltage", "Ниже 9В", "Нижче 9В");
+  // 17..24: UI & Controls
+  case 17: return tr3("Language", "Язык", "Мова");
+  case 18: return tr3("Color theme", "Тема", "Тема");
+  case 19: return tr3("Orientation", "Ориентация", "Орієнтація");
+  case 20: return tr3("Swap < >", "Смена < >", "Зміна < >");
+  case 21: return tr3("Brightness", "Яркость", "Яскравість");
+  case 22: return tr3("Key light", "Подсветка", "Підсвітка");
+  case 23: return tr3("Buzzer", "Звук", "Звук");
+  case 24: return tr3("Animations", "Анимации", "Анімації");
+  // 25..29: Calibration & Tips
+  case 25: return tr3("Tip profile", "Жало C245", "Жало C245");
+  case 26: return tr3("Tip offset", "Поправка", "Поправка");
+  case 27: return tr3("Voltage div", "Делитель V", "Дільник V");
+  case 28: return tr3("Units", "Единицы", "Одиниці");
+  case 29: return tr3("Calibrate CJC", "Калибр. CJC", "Калібр. CJC");
+  // 30..31: System
+  case 30: return tr3("About IgnisOS", "О прошивке", "Про прошивку");
   default: return tr3("Factory reset", "Сброс", "Скидання");
   }
 }
@@ -1062,8 +1160,9 @@ static void itemValue(uint8_t gid, char *buf) {
     buf[k++] = '\xB0';
     buf[k]   = '\0';
     break;
-  case 16: copyStr(buf, ignisGetLang() == 1 ? "RU" : (ignisGetLang() == 2 ? "UK" : "EN")); break;
-  case 17: {
+  case 16: fmtOnOff(buf, ignisIsLowVoltageAllowed()); break;
+  case 17: copyStr(buf, ignisGetLang() == 1 ? "RU" : (ignisGetLang() == 2 ? "UK" : "EN")); break;
+  case 18: {
     const uint8_t t = ignisGetTheme();
     if (t == 0) copyStr(buf, tr3("Classic", "Класс.", "Класич."));
     else if (t == 1) copyStr(buf, tr3("Amber", "Янтарь", "Буршт."));
@@ -1071,13 +1170,13 @@ static void itemValue(uint8_t gid, char *buf) {
     else copyStr(buf, tr3("Contr.", "Контр.", "Контр."));
     break;
   }
-  case 18: {
+  case 19: {
     const uint16_t o = getSettingValue(SettingsOptions::OrientationMode);
     copyStr(buf, o == 0 ? tr3("Right", "Прав.", "Прав.") : (o == 1 ? tr3("Left", "Лев.", "Лів.") : tr3("Auto", "Авто", "Авто")));
     break;
   }
-  case 19: fmtOnOff(buf, getSettingValue(SettingsOptions::ReverseButtonTempChangeEnabled) != 0); break;
-  case 20: {
+  case 20: fmtOnOff(buf, getSettingValue(SettingsOptions::ReverseButtonTempChangeEnabled) != 0); break;
+  case 21: {
     const uint16_t raw = getSettingValue(SettingsOptions::DisplayBrightness);
     const uint16_t lvl = raw <= 6 ? 1 : (uint16_t)(((raw - 6) + 5) / 11 + 1);
     k += fmtUnsigned(lvl > 10 ? 10 : lvl, buf);
@@ -1087,7 +1186,7 @@ static void itemValue(uint8_t gid, char *buf) {
     buf[k]   = '\0';
     break;
   }
-  case 21: {
+  case 22: {
     const uint16_t b = getSettingValue(SettingsOptions::ButtonLight);
     if (b == 0) copyStr(buf, tr3("Off", "Выкл", "Вимк"));
     else {
@@ -1099,10 +1198,10 @@ static void itemValue(uint8_t gid, char *buf) {
     }
     break;
   }
-  case 22: fmtOnOff(buf, getSettingValue(SettingsOptions::BuzzerEnabled) != 0); break;
-  case 23: fmtOnOff(buf, ignisIsAnimOn()); break;
-  case 24: copyStr(buf, tipShortName(ignisGetTipProfile())); break;
-  case 25: {
+  case 23: fmtOnOff(buf, getSettingValue(SettingsOptions::BuzzerEnabled) != 0); break;
+  case 24: fmtOnOff(buf, ignisIsAnimOn()); break;
+  case 25: copyStr(buf, tipShortName(ignisGetTipProfile())); break;
+  case 26: {
     int8_t off = ignisGetTipOffsetC();
     if (off >= 0) buf[k++] = '+';
     else {
@@ -1115,10 +1214,10 @@ static void itemValue(uint8_t gid, char *buf) {
     buf[k]   = '\0';
     break;
   }
-  case 26: fmtUnsigned(getSettingValue(SettingsOptions::VoltageDiv), buf); break;
-  case 27: copyStr(buf, getSettingValue(SettingsOptions::TemperatureInF) ? "F" : "C"); break;
-  case 28: copyStr(buf, tr3("Run", "Старт", "Старт")); break;
-  case 29: copyStr(buf, "v0.1"); break;
+  case 27: fmtUnsigned(getSettingValue(SettingsOptions::VoltageDiv), buf); break;
+  case 28: copyStr(buf, getSettingValue(SettingsOptions::TemperatureInF) ? "F" : "C"); break;
+  case 29: copyStr(buf, tr3("Run", "Старт", "Старт")); break;
+  case 30: copyStr(buf, "v0.2"); break;
   default: copyStr(buf, tr3("Reset", "Сброс", "Скид.")); break;
   }
 }
@@ -1154,31 +1253,37 @@ static void adjustItem(uint8_t gid, int8_t dir) {
   case 13: setSettingValue(SettingsOptions::LockingMode, (uint16_t)((getSettingValue(SettingsOptions::LockingMode) + 3 + dir) % 3)); break;
   case 14: setSettingValue(SettingsOptions::HallEffectSensitivity, ignisIsContactAlarmOn() ? 1 : 0); break;
   case 15: setSettingValue(SettingsOptions::HallEffectSleepTime, (uint16_t)clampI((int16_t)ignisGetOverheatLimitC() + dir * 5, 55, 85)); break;
-  case 16: ignisSetLang((uint8_t)((ignisGetLang() + 3 + dir) % 3)); break;
-  case 17: ignisSetTheme((uint8_t)((ignisGetTheme() + 4 + dir) % 4)); break;
-  case 18: {
+  case 16: setSettingValue(SettingsOptions::LowVoltageAllowed, ignisIsLowVoltageAllowed() ? 0 : 1); break;
+  case 17: ignisSetLang((uint8_t)((ignisGetLang() + 3 + dir) % 3)); break;
+  case 18: ignisSetTheme((uint8_t)((ignisGetTheme() + 4 + dir) % 4)); break;
+  case 19: {
     const uint16_t o = (uint16_t)((getSettingValue(SettingsOptions::OrientationMode) + 3 + dir) % 3);
     setSettingValue(SettingsOptions::OrientationMode, o);
     if (o < 2) Display::setRotation(o & 1, false);
     break;
   }
-  case 19: setSettingValue(SettingsOptions::ReverseButtonTempChangeEnabled, getSettingValue(SettingsOptions::ReverseButtonTempChangeEnabled) ? 0 : 1); break;
-  case 20: {
+  case 20: setSettingValue(SettingsOptions::ReverseButtonTempChangeEnabled, getSettingValue(SettingsOptions::ReverseButtonTempChangeEnabled) ? 0 : 1); break;
+  case 21: {
     const uint16_t b = (uint16_t)clampI((int16_t)getSettingValue(SettingsOptions::DisplayBrightness) + dir * 11, 6, 105);
     setSettingValue(SettingsOptions::DisplayBrightness, b);
     Display::setBrightness(b);
     break;
   }
-  case 21: setSettingValue(SettingsOptions::ButtonLight, (uint16_t)clampI((int16_t)getSettingValue(SettingsOptions::ButtonLight) + dir, 0, 10)); break;
-  case 22: setSettingValue(SettingsOptions::BuzzerEnabled, getSettingValue(SettingsOptions::BuzzerEnabled) ? 0 : 1); break;
-  case 23: setSettingValue(SettingsOptions::AnimationLoop, ignisIsAnimOn() ? 1 : 0); break;
-  case 24: setSettingValue(SettingsOptions::SolderingTipType, (uint16_t)((ignisGetTipProfile() + 3 + dir) % 3)); break;
-  case 25: ignisSetTipOffsetC((int8_t)clampI(ignisGetTipOffsetC() + dir * 2, -30, 30)); break;
-  case 26: setSettingValue(SettingsOptions::VoltageDiv, (uint16_t)clampI((int16_t)getSettingValue(SettingsOptions::VoltageDiv) + dir * 2, 480, 620)); break;
-  case 27: setSettingValue(SettingsOptions::TemperatureInF, getSettingValue(SettingsOptions::TemperatureInF) ? 0 : 1); break;
+  case 22: setSettingValue(SettingsOptions::ButtonLight, (uint16_t)clampI((int16_t)getSettingValue(SettingsOptions::ButtonLight) + dir, 0, 10)); break;
+  case 23: setSettingValue(SettingsOptions::BuzzerEnabled, getSettingValue(SettingsOptions::BuzzerEnabled) ? 0 : 1); break;
+  case 24: setSettingValue(SettingsOptions::AnimationLoop, ignisIsAnimOn() ? 1 : 0); break;
+  case 25: setSettingValue(SettingsOptions::SolderingTipType, (uint16_t)((ignisGetTipProfile() + 6 + dir) % 6)); break;
+  case 26: {
+    const uint8_t ti = ignisGetTipProfile();
+    ignisSetTipOffsetFor(ti, (int8_t)clampI(ignisGetTipOffsetFor(ti) + dir * 2, -30, 30));
+    break;
+  }
+  case 27: setSettingValue(SettingsOptions::VoltageDiv, (uint16_t)clampI((int16_t)getSettingValue(SettingsOptions::VoltageDiv) + dir * 2, 480, 620)); break;
+  case 28: setSettingValue(SettingsOptions::TemperatureInF, getSettingValue(SettingsOptions::TemperatureInF) ? 0 : 1); break;
   default: break;
   }
   ignisFlashButtonLed();
+  if (gid != 5) ignisPlaySound(IGNIS_SFX_CLICK);
 }
 
 static void drawMenuFrame(void) {
@@ -1289,17 +1394,21 @@ OperatingMode ignisHandleSettingsMenu(const ButtonState buttons, guiContext *cxt
       adjustItem(gid, next ? 1 : -1);
     } else if (buttons == BUTTON_OK_SHORT || buttons == BUTTON_OK_LONG) {
       s_editing = false;
+      ignisPlaySound(IGNIS_SFX_CLICK);
       saveSettings();
     }
   } else if (s_menuSub == MENU_CATEGORIES) {
     if (step) {
       s_catIdx = (uint8_t)((s_catIdx + (next ? 1 : 4)) % 5);
+      ignisPlaySound(IGNIS_SFX_CLICK);
     } else if (buttons == BUTTON_OK_SHORT) {
       s_itemIdx = 0;
       s_menuSub = MENU_ITEMS;
+      ignisPlaySound(IGNIS_SFX_CLICK);
     } else if (buttons == BUTTON_OK_LONG) {
       s_menuReady = 0;
       saveSettings();
+      ignisPlaySound(IGNIS_SFX_CLICK);
       cxt->transitionMode = TransitionAnimation::None;
       return OperatingMode::HomeScreen;
     }
@@ -1308,26 +1417,32 @@ OperatingMode ignisHandleSettingsMenu(const ButtonState buttons, guiContext *cxt
     const uint8_t gid = (uint8_t)(kCatOffsets[s_catIdx] + s_itemIdx);
     if (step) {
       s_itemIdx = (uint8_t)((s_itemIdx + (next ? 1 : (tot - 1))) % tot);
+      ignisPlaySound(IGNIS_SFX_CLICK);
     } else if (buttons == BUTTON_OK_SHORT) {
-      if (gid == 28) {
+      if (gid == 29) {
         setSettingValue(SettingsOptions::CalibrateCJC, 1);
         saveSettings();
+        ignisPlaySound(IGNIS_SFX_CLICK);
         s_menuReady         = 0;
         cxt->transitionMode = TransitionAnimation::None;
         return OperatingMode::CJCCalibration;
-      } else if (gid == 29) {
-        s_menuSub = MENU_ABOUT;
       } else if (gid == 30) {
+        s_menuSub = MENU_ABOUT;
+        ignisPlaySound(IGNIS_SFX_CLICK);
+      } else if (gid == 31) {
         s_menuSub = MENU_RESET;
-      } else if (gid == 14 || gid == 16 || gid == 17 || gid == 18 || gid == 19 || gid == 22 || gid == 23 || gid == 24 || gid == 27 || gid == 13 || gid == 0) {
+        ignisPlaySound(IGNIS_SFX_CLICK);
+      } else if (gid == 0 || gid == 13 || gid == 14 || gid == 16 || gid == 17 || gid == 18 || gid == 19 || gid == 20 || gid == 23 || gid == 24 || gid == 25 || gid == 28) {
         // Instant single-tap cycle for toggles & short enums
         adjustItem(gid, 1);
         saveSettings();
       } else {
         s_editing = true;
+        ignisPlaySound(IGNIS_SFX_CLICK);
       }
     } else if (buttons == BUTTON_OK_LONG) {
       s_menuSub = MENU_CATEGORIES;
+      ignisPlaySound(IGNIS_SFX_CLICK);
       saveSettings();
     }
   }
