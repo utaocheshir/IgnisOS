@@ -1,0 +1,6 @@
+{
+  "name": "HS-02A IronOS Studio",
+  "description": "Интерактивный симулятор и рабочая среда кастомной прошивки IronOS для паяльника FNIRSI HS-02A на базе coldjunction/IronOS-HS02A.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
