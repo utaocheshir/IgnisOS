@@ -50,18 +50,11 @@ jobs:
         if: steps.check.outputs.exists == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: IgnisOS-v0.1-web-simulator
+          name: web-docs
           path: docs/
 
-      - name: Commit docs/ for GitHub Pages (/docs)
-        if: steps.check.outputs.exists == 'true' && github.event_name == 'push' && github.ref_name == 'main'
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/
-          git diff --cached --quiet || (git commit -m "chore(pages): rebuild IgnisOS web simulator [skip ci]" && git push)
-
   build-firmware:
+    needs: [build-web-demo]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -69,68 +62,107 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Check for firmware source/Makefile
-        id: check
-        run: |
-          if [ -f source/Makefile ]; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
-            echo "source/Makefile not found — skipping C++ firmware build."
-          fi
+      - name: Download built web simulator docs/
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: web-docs
+          path: docs/
 
       - name: Set up Python
-        if: steps.check.outputs.exists == 'true'
         uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: '3.12'
 
       - name: Install ARM GCC toolchain & Python dependencies
-        if: steps.check.outputs.exists == 'true'
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-arm-none-eabi binutils-arm-none-eabi make gcc
+          sudo apt-get install -y gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib make gcc git
           pip install --upgrade pip bdflib ziglang
 
-      - name: Build IgnisOS HS-02A firmware (EN)
-        if: steps.check.outputs.exists == 'true'
-        working-directory: source
+      - name: Prepare firmware source (local source/ or clone coldjunction/IronOS-HS02A)
+        id: fw
         run: |
-          make model=HS02 firmware-EN -j$(nproc)
-          # Для сборки сразу двух языков (проверить лимит 104 КБ):
-          # make model=HS02 lang=EN_RU custom_multi_langs="EN RU" -j$(nproc)
-          arm-none-eabi-size Hexfile/HS02_EN.elf || true
-          cp Hexfile/HS02_EN_firmware.bin ../IgnisOS_v0.1_HS02A_firmware.bin
-
-      - name: Build WebAssembly browser demo (docs/demo/index.html)
-        if: steps.check.outputs.exists == 'true'
-        run: |
-          if [ -f tools/hs02-card-demo/build.sh ]; then
-            chmod +x tools/hs02-card-demo/build.sh
-            tools/hs02-card-demo/build.sh
+          if [ -f source/Makefile ]; then
+            echo "root=." >> "$GITHUB_OUTPUT"
+            echo "Using local source/ directory"
+          else
+            git clone --depth 1 --branch hs02a-custom --recurse-submodules --shallow-submodules https://github.com/coldjunction/IronOS-HS02A.git _firmware
+            echo "root=_firmware" >> "$GITHUB_OUTPUT"
+            echo "Cloned coldjunction/IronOS-HS02A (hs02a-custom) into _firmware"
           fi
 
-      - name: Upload firmware & demo artifacts
-        if: steps.check.outputs.exists == 'true'
+      - name: Apply IgnisOS v0.1 metadata patch
+        run: |
+          if [ -f scripts/apply_ignisos_patches.py ]; then
+            python3 scripts/apply_ignisos_patches.py "${{ steps.fw.outputs.root }}"
+          fi
+
+      - name: Build IgnisOS HS-02A firmware (EN + optional RU) & WebAssembly demo
+        run: |
+          FW_ROOT="${{ steps.fw.outputs.root }}"
+          mkdir -p artifacts docs/demo
+
+          echo "=== Building HS02 EN ==="
+          make -C "$FW_ROOT/source" model=HS02 firmware-EN -j"$(nproc)"
+          cp "$FW_ROOT/source/Hexfile/HS02_EN_firmware.bin" artifacts/IgnisOS_v0.1_HS02A_EN_firmware.bin
+          cp "$FW_ROOT/source/Hexfile/HS02_EN.hex" artifacts/IgnisOS_v0.1_HS02A_EN.hex || true
+
+          echo "### IgnisOS v0.1 HS-02A Firmware Build" >> "$GITHUB_STEP_SUMMARY"
+          echo '```text' >> "$GITHUB_STEP_SUMMARY"
+          arm-none-eabi-size "$FW_ROOT/source/Hexfile/HS02_EN.elf" | tee -a "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+          echo "=== Building WebAssembly firmware demo (docs/demo/index.html) ==="
+          if [ -f "$FW_ROOT/tools/hs02-card-demo/build.sh" ]; then
+            chmod +x "$FW_ROOT/tools/hs02-card-demo/build.sh"
+            if "$FW_ROOT/tools/hs02-card-demo/build.sh"; then
+              if [ -f "$FW_ROOT/docs/demo/index.html" ]; then
+                cp "$FW_ROOT/docs/demo/index.html" docs/demo/index.html
+                cp "$FW_ROOT/docs/demo/index.html" artifacts/demo-index.html
+              fi
+            else
+              echo "WARNING: WebAssembly demo build failed — continuing with .bin artifacts"
+            fi
+          fi
+
+          echo "=== Building HS02 RU (optional) ==="
+          if make -C "$FW_ROOT/source" model=HS02 firmware-RU -j"$(nproc)"; then
+            cp "$FW_ROOT/source/Hexfile/HS02_RU_firmware.bin" artifacts/IgnisOS_v0.1_HS02A_RU_firmware.bin
+            echo '```text' >> "$GITHUB_STEP_SUMMARY"
+            arm-none-eabi-size "$FW_ROOT/source/Hexfile/HS02_RU.elf" | tee -a "$GITHUB_STEP_SUMMARY" || true
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "WARNING: HS02 RU build failed or exceeded Flash limit — EN artifact is still ready."
+          fi
+
+          ls -lh artifacts/
+          # Remove temporary cloned repo before any git operations
+          if [ "$FW_ROOT" = "_firmware" ]; then
+            rm -rf _firmware
+          fi
+
+      - name: Upload firmware .bin & demo artifacts
         uses: actions/upload-artifact@v4
         with:
           name: IgnisOS-v0.1-HS02A-firmware
-          path: |
-            IgnisOS_v0.1_HS02A_firmware.bin
-            docs/demo/index.html
+          path: artifacts/
+          if-no-files-found: error
 
-      - name: Commit updated docs/demo for GitHub Pages (/docs)
-        if: steps.check.outputs.exists == 'true' && github.event_name == 'push' && github.ref_name == 'main'
+      - name: Commit docs/ for GitHub Pages (/docs)
+        if: github.event_name == 'push' && github.ref_name == 'main'
         run: |
-          if [ -f docs/demo/index.html ]; then
+          if [ -d docs ]; then
+            touch docs/.nojekyll
+            rmdir docs/demo 2>/dev/null || true
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add docs/demo/index.html
-            git diff --cached --quiet || (git commit -m "chore(demo): rebuild IgnisOS browser demo [skip ci]" && git push)
+            git add docs/
+            git diff --cached --quiet || (git commit -m "chore(pages): rebuild IgnisOS simulator & demo [skip ci]" && git push)
           fi
 
       - name: Create GitHub Release on version tag
-        if: steps.check.outputs.exists == 'true' && startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: IgnisOS_v0.1_HS02A_firmware.bin
+          files: artifacts/*_firmware.bin
