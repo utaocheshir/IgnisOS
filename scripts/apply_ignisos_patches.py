@@ -646,7 +646,7 @@ static TickType_t ignisHomePendingOkAt = 0;""",
       ignisHomePendingOkAt = 0;
       ignisCyclePreset();
     } else {
-      ignisHomePendingOkAt = xTaskGetTickCount() + TICKS_SECOND / 5;
+      ignisHomePendingOkAt = xTaskGetTickCount() + TICKS_SECOND / 7;
     }
     return OperatingMode::HomeScreen;
   }
@@ -845,7 +845,7 @@ static TickType_t ignisSolderPendingOkAt = 0;""",
       ignisSolderPendingOkAt = 0;
       ignisCyclePreset(); // keep heating while switching P1 -> P2 -> P3
     } else {
-      ignisSolderPendingOkAt = xTaskGetTickCount() + TICKS_SECOND / 5;
+      ignisSolderPendingOkAt = xTaskGetTickCount() + TICKS_SECOND / 7;
     }
     break;
   case BUTTON_BOTH:
@@ -932,9 +932,118 @@ def patch_remove_games_from_menu(fw_root: pathlib.Path) -> None:
 
 
 def patch_wasm_demo(fw_root: pathlib.Path) -> None:
-    # 1. demo_host.cpp: real IgnisOS v0.1 boot splash on browser demo startup
+    # 1. demo_host.cpp: IgnisOS v0.3 boot splash, extended bench test inputs & realistic LED/telemetry state
     dh = fw_root / "tools/hs02-card-demo/demo_host.cpp"
     if dh.exists():
+        replace_once(
+            dh,
+            """struct Inputs {
+  uint8_t  buttons;    // bit0 DOWN (A), bit1 UP (B), bit2 OK
+  uint8_t  moved;      // iron picked up / moved since the last look
+  uint8_t  tipRemoved;
+  uint8_t  jointWatts; // heat drawn from the tip by a joint
+  uint16_t voltsX10;
+};
+struct State {
+  uint32_t tick;
+  uint16_t tipCx10, targetC, wattsX10;
+  uint8_t  backlight, led, mode, rotated, inverted;
+  uint16_t buzzerHz;    // what the buzzer is sounding, 0 = silent
+  uint8_t  buttonLight; // the white light behind DOWN and UP
+};
+static Inputs   inputs = {0, 0, 0, 0, 200};""",
+            """struct Inputs {
+  uint8_t  buttons;    // 0: bit0 DOWN (A), bit1 UP (B), bit2 OK
+  uint8_t  moved;      // 1: iron picked up / moved since the last look
+  uint8_t  tipRemoved; // 2: tip pulled out
+  uint8_t  jointWatts; // 3: heat drawn from the tip by a joint
+  uint16_t voltsX10;   // 4..5: PSU voltage x10 (90/120/150/200/240)
+  uint8_t  flags;      // 6: bit0=badContact, bit1=overheat, bit2=sag, bit3=tipShort
+  uint8_t  tipResX10;  // 7: tip resistance x10 (21/24/28, 0=default 25)
+};
+struct State {
+  uint32_t tick;        // 0..3
+  uint16_t tipCx10, targetC, wattsX10; // 4..9
+  uint8_t  backlight, led, mode, rotated, inverted; // 10..14
+  uint16_t buzzerHz;    // 16..17: what the buzzer is sounding, 0 = silent
+  uint8_t  buttonLight; // 18: 0..10 white backlight level behind DOWN and UP
+  uint8_t  flags;       // 19: bit0=fault, bit1=locked, bit2=softOff
+  uint16_t voltsX10;    // 20..21: effective VBUS x10 (with sag)
+  uint16_t handleCx10;  // 22..23: simulated handle/MCU temp x10
+};
+static Inputs   inputs = {0, 0, 0, 0, 200, 0, 24};
+static float    handleC = 30.0f;""",
+            "static float    handleC = 30.0f;",
+        )
+
+        replace_once(
+            dh,
+            """    const float target = inputs.tipRemoved ? 0.0f : (float)currentTempTargetDegC;
+    float       limit  = (float)getSettingValue(SettingsOptions::PowerLimit);
+    const float volts  = inputs.voltsX10 / 10.0f, available = volts * volts / 2.5f;""",
+            """    const bool faultIn = (inputs.flags & 0x0B) != 0 || handleC >= 70.0f;
+    const float target = (inputs.tipRemoved || faultIn) ? 0.0f : (float)currentTempTargetDegC;
+    float       limit  = (float)getSettingValue(SettingsOptions::PowerLimit);
+    const float tipR   = (inputs.tipResX10 > 0 ? inputs.tipResX10 : 25) / 10.0f;
+    float       volts  = (inputs.voltsX10 > 0 ? inputs.voltsX10 : 200) / 10.0f;
+    if (inputs.flags & 0x04) volts -= 1.4f;
+    volts -= heaterW * 0.012f;
+    if (volts < 4.5f) volts = 4.5f;
+    const float available = volts * volts / tipR;""",
+            "const bool faultIn = (inputs.flags & 0x0B) != 0",
+        )
+
+        replace_once(
+            dh,
+            """    if (inputs.tipRemoved) tipC = ambient;
+    wattTimer += step;""",
+            """    if (inputs.tipRemoved) tipC = ambient;
+    const float hTarget = (inputs.flags & 0x02) ? 88.0f : 30.0f;
+    handleC += (hTarget - handleC) * dt * ((inputs.flags & 0x02) ? 2.6f : 1.5f);
+    if (handleC < 25.0f) handleC = 25.0f;
+    if (handleC > 98.0f) handleC = 98.0f;
+    wattTimer += step;""",
+            "const float hTarget = (inputs.flags & 0x02)",
+        )
+
+        replace_once(
+            dh,
+            """uint16_t          getHandleTemperature(uint8_t) { return 300; }
+uint16_t          getInputVoltageX10(uint16_t, uint8_t) { return inputs.voltsX10; }""",
+            """static uint16_t effectiveVoltsX10() {
+  int32_t v = inputs.voltsX10 > 0 ? (int32_t)inputs.voltsX10 : 200;
+  if (inputs.flags & 0x04) v -= 14;
+  v -= (int32_t)(heaterW * 0.12f);
+  if (v < 45) v = 45;
+  return (uint16_t)v;
+}
+uint16_t          getHandleTemperature(uint8_t) { return (uint16_t)(handleC * 10.0f); }
+uint16_t          getInputVoltageX10(uint16_t, uint8_t) { return effectiveVoltsX10(); }""",
+            "static uint16_t effectiveVoltsX10()",
+        )
+
+        replace_once(
+            dh,
+            """uint8_t           getTipResistanceX10() { return 25; }
+uint16_t          getTipThermalMass() { return 0; }
+uint16_t          getTipInertia() { return 0; }
+bool              isTipDisconnected() { return inputs.tipRemoved; }
+bool              isTipShorted() { return false; }""",
+            """uint8_t           getTipResistanceX10() { return (inputs.flags & 0x01) ? 65 : (inputs.tipResX10 > 0 ? inputs.tipResX10 : 25); }
+uint16_t          getTipThermalMass() { return 0; }
+uint16_t          getTipInertia() { return 0; }
+bool              isTipDisconnected() { return inputs.tipRemoved; }
+bool              isTipShorted() { return (inputs.flags & 0x08) != 0; }""",
+            "return (inputs.flags & 0x01) ? 65",
+        )
+
+        replace_once(
+            dh,
+            "uint32_t          availableW10(uint8_t) { return (uint32_t)inputs.voltsX10 * inputs.voltsX10 / 25; }",
+            "uint32_t          availableW10(uint8_t) { const uint32_t v = effectiveVoltsX10(); const uint32_t r = (inputs.tipResX10 > 0 ? inputs.tipResX10 : 25); return v * v / r; }",
+            "const uint32_t v = effectiveVoltsX10();",
+        )
+
         replace_once(
             dh,
             """void showBootLogo(void) { // as Core/BSP/Fnirsi/BSP.cpp
@@ -963,7 +1072,42 @@ def patch_wasm_demo(fw_root: pathlib.Path) -> None:
             "state.buttonLight = lv > 10 ? 10",
         )
 
-    # 2. page.html: full IgnisOS v0.2 rebrand + 3-language (EN / RU / UK) demo shell switcher
+        replace_once(
+            dh,
+            """static void publish() {
+  state.tick      = g_tick;
+  state.tipCx10   = (uint16_t)(tipC * 10);
+  state.targetC   = (uint16_t)currentTempTargetDegC;
+  state.wattsX10  = (uint16_t)(heaterW * 10);
+  state.backlight = demoBacklight;
+  state.mode      = (uint8_t)currentOperatingMode;
+  state.inverted  = !inversionOn;
+}""",
+            """#ifdef HS02_THEME_CARD
+extern bool ignisFaultLatched;
+extern bool ignisKeysLocked;
+extern bool ignisSoftOffActive;
+#endif
+static void publish() {
+  state.tick       = g_tick;
+  state.tipCx10    = (uint16_t)(tipC * 10);
+  state.targetC    = (uint16_t)currentTempTargetDegC;
+  state.wattsX10   = (uint16_t)(heaterW * 10);
+  state.backlight  = demoBacklight;
+  state.mode       = (uint8_t)currentOperatingMode;
+  state.inverted   = !inversionOn;
+  state.voltsX10   = effectiveVoltsX10();
+  state.handleCx10 = (uint16_t)(handleC * 10.0f);
+#ifdef HS02_THEME_CARD
+  state.flags = (ignisFaultLatched ? 1 : 0) | (ignisKeysLocked ? 2 : 0) | (ignisSoftOffActive ? 4 : 0);
+#else
+  state.flags = 0;
+#endif
+}""",
+            "state.voltsX10   = effectiveVoltsX10();",
+        )
+
+    # 2. page.html: IgnisOS v0.3 bench shell with zero-loss click queue, LED1/LED2 emulation, PSU/tip/fault simulation & EN/RU/UK
     pg = fw_root / "tools/hs02-card-demo/page.html"
     if not pg.exists():
         return
@@ -983,14 +1127,14 @@ def patch_wasm_demo(fw_root: pathlib.Path) -> None:
     replace_once(
         pg,
         "main { width:100%; max-width:540px; padding:36px 16px 44px; }",
-        "main { width:100%; max-width:560px; padding:20px 16px 24px; }",
-        "padding:20px 16px 24px",
+        "main { width:100%; max-width:600px; padding:18px 16px 24px; }",
+        "max-width:600px",
     )
     replace_once(
         pg,
         "transition:transform .06s ease, box-shadow .15s ease, border-color .15s ease; }",
-        "transition:transform .04s ease, border-color .06s ease; }",
-        "transition:transform .04s ease",
+        "position:relative; transition:transform .04s ease, border-color .06s ease, box-shadow .08s ease; }",
+        "position:relative; transition:transform .04s ease",
     )
     replace_once(
         pg,
@@ -1000,21 +1144,57 @@ def patch_wasm_demo(fw_root: pathlib.Path) -> None:
     )
     replace_once(
         pg,
+        """  body.lit #kDown, body.lit #kUp { box-shadow:0 0 0 1px #5b6676, 0 0 16px -2px var(--glow); }
+  #kOk.led-hot { box-shadow:0 0 16px -1px var(--led); border-color:var(--led); }
+  #kOk.led-heating { animation:blink .4s steps(1) infinite; }
+  #kOk.led-cooling { animation:blink 1s steps(1) infinite; }
+  @keyframes blink { 0%, 49% { box-shadow:0 0 16px -1px var(--led); border-color:var(--led); } 50%, 100% { box-shadow:none; } }""",
+        """  /* Realistic monochrome white HS-02A LEDs: LED1 (PA14) under < / >, LED2 (PA13) inside OK */
+  #kDown, #kUp {
+    color:rgba(241, 245, 249, calc(0.32 + var(--lit, 0) * 0.68));
+    box-shadow:
+      0 0 0 calc(var(--lit, 0) * 1px) rgba(148, 163, 184, calc(var(--lit, 0) * 0.65)),
+      0 0 calc(var(--lit, 0) * 20px) -2px rgba(241, 245, 249, calc(var(--lit, 0) * 0.90)),
+      inset 0 1px 0 rgba(255, 255, 255, calc(var(--lit, 0) * 0.25));
+  }
+  #kOk::after {
+    content:''; position:absolute; top:8px; right:10px; width:7px; height:7px; border-radius:50%;
+    background:rgba(148, 163, 184, 0.22); transition:background .08s ease, box-shadow .08s ease;
+  }
+  #kOk.led-standby::after { background:rgba(241, 245, 249, calc(0.15 + var(--lit, 0) * 0.45)); box-shadow:0 0 calc(var(--lit, 0) * 8px) rgba(241, 245, 249, calc(var(--lit, 0) * 0.55)); }
+  #kOk.led-hot { border-color:#cbd5e1; box-shadow:0 0 18px -2px rgba(241, 245, 249, 0.72), inset 0 0 12px rgba(241, 245, 249, 0.14); }
+  #kOk.led-hot::after { background:#f8fafc; box-shadow:0 0 10px 1px rgba(248, 250, 252, 0.95); }
+  #kOk.led-heating { animation:okBreathe .95s ease-in-out infinite; }
+  #kOk.led-heating::after { animation:dotBreathe .95s ease-in-out infinite; }
+  #kOk.led-cooling { animation:okCool 1.2s steps(1) infinite; }
+  #kOk.led-cooling::after { animation:dotCool 1.2s steps(1) infinite; }
+  #kOk.led-fault { animation:okFault .36s steps(1) infinite; }
+  #kOk.led-fault::after { animation:dotFault .36s steps(1) infinite; }
+  #kOk.led-off::after { background:rgba(51, 65, 85, 0.25); box-shadow:none; }
+  @keyframes okBreathe { 0%,100% { box-shadow:0 0 6px -2px rgba(241,245,249,.28); border-color:#475569; } 50% { box-shadow:0 0 22px -1px rgba(248,250,252,.88), inset 0 0 10px rgba(248,250,252,.14); border-color:#e2e8f0; } }
+  @keyframes dotBreathe { 0%,100% { background:rgba(241,245,249,.35); box-shadow:none; } 50% { background:#ffffff; box-shadow:0 0 12px 2px rgba(255,255,255,.95); } }
+  @keyframes okCool { 0%,14% { box-shadow:0 0 16px -2px rgba(241,245,249,.70); border-color:#cbd5e1; } 15%,100% { box-shadow:none; border-color:var(--key-edge); } }
+  @keyframes dotCool { 0%,14% { background:#f8fafc; box-shadow:0 0 9px rgba(248,250,252,.9); } 15%,100% { background:rgba(148,163,184,.2); box-shadow:none; } }
+  @keyframes okFault { 0%,49% { box-shadow:0 0 22px -1px rgba(251,113,133,.95); border-color:#fb7185; } 50%,100% { box-shadow:0 0 4px rgba(248,250,252,.2); border-color:var(--key-edge); } }
+  @keyframes dotFault { 0%,49% { background:#fff1f2; box-shadow:0 0 12px 2px #fb7185; } 50%,100% { background:rgba(148,163,184,.2); box-shadow:none; } }
+  .telem { display:flex; flex-wrap:wrap; justify-content:space-between; gap:6px 14px; margin-bottom:10px; font:500 11.5px/1.3 ui-monospace, Consolas, monospace; color:var(--muted); padding:0 2px; }
+  .telem b { color:var(--text); font-weight:600; }
+  .bench { margin-top:14px; padding:12px 14px; border-radius:16px; border:1px solid var(--edge); background:rgba(15, 20, 28, 0.72); display:flex; flex-direction:column; gap:10px; }
+  .brow { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+  .blabel { font:600 11px/1 system-ui, "Segoe UI", sans-serif; letter-spacing:.04em; text-transform:uppercase; color:var(--muted); min-width:74px; }
+  .chip { font:500 12px/1 ui-monospace, Consolas, monospace; color:var(--text); background:#0c1017; border:1px solid var(--edge); border-radius:8px; padding:7px 10px; cursor:pointer; transition:border-color .1s ease, color .1s ease, background .1s ease; }
+  .chip:hover { border-color:#475569; }
+  .chip[aria-pressed="true"] { border-color:var(--accent); color:var(--accent); background:rgba(245,158,11,.10); }
+  .chip.warn[aria-pressed="true"] { border-color:#fb7185; color:#fda4af; background:rgba(244,63,94,.14); }
+  body.softoff #kDown, body.softoff #kUp { color:#475569; box-shadow:none; border-color:#1e2634; }
+  body.locked #kDown, body.locked #kUp { filter:brightness(.55); }""",
+        "led-fault",
+    )
+    replace_once(
+        pg,
         "const FRAME_MS = 40;",
-        "const FRAME_MS = 25;",
-        "const FRAME_MS = 25;",
-    )
-    replace_once(
-        pg,
-        "body.lit #kDown, body.lit #kUp { box-shadow:0 0 0 1px #5b6676, 0 0 16px -2px var(--glow); }",
-        "#kDown, #kUp { box-shadow:0 0 0 calc(var(--lit, 0) * 1px) rgba(91,102,118,var(--lit, 0)), 0 0 calc(var(--lit, 0) * 18px) -2px rgba(232,241,255,calc(var(--lit, 0) * 0.95)); }",
-        "--lit, 0",
-    )
-    replace_once(
-        pg,
-        "document.body.classList.toggle('lit', v.getUint8(s + 18) === 1);",
-        "const bl = Math.min(10, v.getUint8(s + 18)); document.body.style.setProperty('--lit', (bl / 10).toFixed(2)); document.body.classList.toggle('lit', bl > 0);",
-        "const bl = Math.min(10, v.getUint8(s + 18));",
+        "const FRAME_MS = 20;",
+        "const FRAME_MS = 20;",
     )
     replace_once(
         pg,
@@ -1027,8 +1207,61 @@ def patch_wasm_demo(fw_root: pathlib.Path) -> None:
       <button type="button" data-lang="uk" style="padding:4px 8px;font-size:11px;border-radius:6px;border:1px solid #334155;background:#0f172a;color:#cbd5e1;cursor:pointer">UK</button>
     </div>
   </div>
-  <p class="sub" id="demoSub">Custom IronOS-based firmware for FNIRSI HS-02A by banoku — real C++ screens compiled to WebAssembly. Double-click OK for P1/P2/P3 presets, hold ▼/▲ for CH224 V (Ready) or ±5W limit (Heating), hold ▼+▲ 2s for Soft OFF.</p>""",
+  <p class="sub" id="demoSub" style="margin:6px 0 14px">Custom IronOS-based firmware for FNIRSI HS-02A by banoku — real C++ screens compiled to WebAssembly. Double-click OK for P1/P2/P3, hold ▼/▲ for CH224 V (Ready) or ±5W (Heating), hold ▼+▲ 2s for Soft OFF.</p>""",
         'id="langBar"',
+    )
+    replace_once(
+        pg,
+        '<div class="iron">',
+        """<div class="iron">
+    <div class="telem" id="telem">
+      <span>VBUS <b id="tmV">20.0V</b></span>
+      <span>TIP <b id="tmT">26°C</b></span>
+      <span>PWR <b id="tmW">0W</b></span>
+      <span>MCU <b id="tmM">30°C</b></span>
+      <span>LED <b id="tmL">10/10</b></span>
+    </div>""",
+        'id="telem"',
+    )
+    replace_once(
+        pg,
+        """  <div class="tools">
+    <button id="tTip" aria-pressed="false">Pull the tip out</button>
+    <button id="tMove">Move the iron</button>
+    <button id="tSound" aria-pressed="true">Sound on</button>
+    <button id="tRestart">Unplug and replug</button>
+  </div>""",
+        """  <div class="tools">
+    <button id="tTip" aria-pressed="false">Pull the tip out</button>
+    <button id="tMove">Move the iron</button>
+    <button id="tSound" aria-pressed="true">Sound on</button>
+    <button id="tRestart">Unplug and replug</button>
+  </div>
+  <div class="bench" aria-label="Hardware test bench">
+    <div class="brow">
+      <span class="blabel" id="lblPsu">Supply</span>
+      <button type="button" class="chip" data-volts="90" aria-pressed="false">9V</button>
+      <button type="button" class="chip" data-volts="120" aria-pressed="false">12V</button>
+      <button type="button" class="chip" data-volts="150" aria-pressed="false">15V</button>
+      <button type="button" class="chip" data-volts="200" aria-pressed="true">20V</button>
+      <button type="button" class="chip" data-volts="240" aria-pressed="false">24V</button>
+    </div>
+    <div class="brow">
+      <span class="blabel" id="lblTip">Tip C245</span>
+      <button type="button" class="chip" data-res="21" aria-pressed="false">I · 2.1Ω</button>
+      <button type="button" class="chip" data-res="24" aria-pressed="true">K · 2.4Ω</button>
+      <button type="button" class="chip" data-res="28" aria-pressed="false">BC2 · 2.8Ω</button>
+    </div>
+    <div class="brow">
+      <span class="blabel" id="lblSim">Tests</span>
+      <button type="button" class="chip" id="tSag" aria-pressed="false">Voltage sag</button>
+      <button type="button" class="chip" id="tJoint" aria-pressed="false">Joint +15W</button>
+      <button type="button" class="chip warn" id="tOverheat" aria-pressed="false">Overheat</button>
+      <button type="button" class="chip warn" id="tBadR" aria-pressed="false">Bad contact Ω</button>
+      <button type="button" class="chip warn" id="tShort" aria-pressed="false">Tip short</button>
+    </div>
+  </div>""",
+        'class="bench"',
     )
     replace_once(
         pg,
@@ -1046,16 +1279,168 @@ def patch_wasm_demo(fw_root: pathlib.Path) -> None:
     )
     replace_once(
         pg,
+        "let held = 0, moved = 0, tipOut = false, soundOn = true;",
+        "let held = 0, activeButtons = 0, btnQueue = [], lastTickAt = performance.now();\n"
+        "let moved = 0, tipOut = false, soundOn = true;\n"
+        "let psuVoltsX10 = 200, tipResX10 = 24, jointWatts = 0, simFlags = 0;",
+        "btnQueue = []",
+    )
+    replace_once(
+        pg,
+        """const currentInputs = () => ({ buttons: held, moved, tip: tipOut ? 1 : 0 });
+function writeInputs(i) {
+  const p = ex.demo_inputs(), m = mem8();
+  m[p] = i.buttons; m[p + 1] = i.moved; m[p + 2] = i.tip; m[p + 3] = 0;
+  view().setUint16(p + 4, 200, true); // 20.0 V supply
+}""",
+        """const currentInputs = () => ({ buttons: activeButtons, moved, tip: tipOut ? 1 : 0, joint: jointWatts, volts: psuVoltsX10, flags: simFlags, res: tipResX10 });
+function writeInputs(i) {
+  const p = ex.demo_inputs(), m = mem8();
+  m[p] = i.buttons; m[p + 1] = i.moved; m[p + 2] = i.tip; m[p + 3] = i.joint;
+  view().setUint16(p + 4, i.volts, true);
+  m[p + 6] = i.flags;
+  m[p + 7] = i.res;
+}""",
+        "m[p + 6] = i.flags;",
+    )
+    replace_once(
+        pg,
+        """  document.body.classList.toggle('lit', v.getUint8(s + 18) === 1);
+  if (mode !== shownMode) {
+    shownMode = mode;
+    const does = DOES[mode] ?? ['', '', ''];
+    $('dDown').innerHTML = does[0]; $('dUp').innerHTML = does[1]; $('dOk').innerHTML = does[2];
+  }
+  if (led !== shownLed) {
+    shownLed = led;
+    $('kOk').classList.remove('led-heating', 'led-hot', 'led-cooling');
+    if (LED_CLASS[led]) $('kOk').classList.add(LED_CLASS[led]);
+  }""",
+        """  const bl = Math.min(10, v.getUint8(s + 18));
+  const sFlags = v.getUint8(s + 19);
+  const isFault = (sFlags & 1) !== 0, isLocked = (sFlags & 2) !== 0, isSoftOff = (sFlags & 4) !== 0;
+  const effLit = isSoftOff ? 0 : (isLocked ? bl * 0.25 : bl);
+  document.body.style.setProperty('--lit', (effLit / 10).toFixed(2));
+  document.body.classList.toggle('lit', effLit > 0);
+  document.body.classList.toggle('softoff', isSoftOff);
+  document.body.classList.toggle('locked', isLocked);
+  if ($('tmV')) {
+    $('tmV').textContent = (v.getUint16(s + 20, true) / 10).toFixed(1) + 'V';
+    $('tmT').textContent = Math.round(v.getUint16(s + 4, true) / 10) + '°C';
+    $('tmW').textContent = Math.round(v.getUint16(s + 8, true) / 10) + 'W';
+    $('tmM').textContent = Math.round(v.getUint16(s + 22, true) / 10) + '°C';
+    $('tmL').textContent = (isSoftOff ? 0 : bl) + '/10';
+  }
+  if (mode !== shownMode) {
+    shownMode = mode;
+    const does = DOES[mode] ?? ['', '', ''];
+    $('dDown').innerHTML = does[0]; $('dUp').innerHTML = does[1]; $('dOk').innerHTML = does[2];
+  }
+  const okEl = $('kOk');
+  okEl.classList.remove('led-heating', 'led-hot', 'led-cooling', 'led-fault', 'led-standby', 'led-off');
+  if (isSoftOff) okEl.classList.add('led-off');
+  else if (isFault) okEl.classList.add('led-fault');
+  else if (LED_CLASS[led]) okEl.classList.add(LED_CLASS[led]);
+  else if (effLit > 0) okEl.classList.add('led-standby');""",
+        "const sFlags = v.getUint8(s + 19);",
+    )
+    replace_once(
+        pg,
+        """    } else {                              // a fresh pass of the GUI loop
+      writeInputs(currentInputs());
+      snapshot = mem8().slice();
+      stackTop = ex.__stack_pointer.value;
+      log = [];
+    }
+    moved = 0;
+    cursor = 0;
+    ex.demo_frame(FRAME_MS);""",
+        """    } else {                              // a fresh pass of the GUI loop
+      activeButtons = btnQueue.length ? btnQueue.shift() : held;
+      writeInputs(currentInputs());
+      snapshot = mem8().slice();
+      stackTop = ex.__stack_pointer.value;
+      log = [];
+    }
+    moved = 0;
+    cursor = 0;
+    const nowMs = performance.now();
+    const dtMs = Math.max(4, Math.min(60, Math.round(nowMs - lastTickAt)));
+    lastTickAt = nowMs;
+    ex.demo_frame(dtMs);""",
+        "activeButtons = btnQueue.length ? btnQueue.shift() : held;",
+    )
+    replace_once(
+        pg,
+        "  timer = setTimeout(tick, next);",
+        "  timer = setTimeout(tick, btnQueue.length ? 8 : Math.min(next, 24));",
+        "btnQueue.length ? 8",
+    )
+    replace_once(
+        pg,
+        """function press(bit, on, el) {
+  held = on ? (held | bit) : (held & ~bit);
+  if (el) el.classList.toggle('down', on);
+}""",
+        """function press(bit, on, el) {
+  const prev = held;
+  held = on ? (held | bit) : (held & ~bit);
+  if (el) el.classList.toggle('down', on);
+  if (held !== prev) {
+    if (btnQueue.length < 12) btnQueue.push(held);
+    if (ex && timer && !snapshot) {
+      clearTimeout(timer);
+      timer = setTimeout(tick, 2);
+    }
+  }
+}""",
+        "if (btnQueue.length < 12) btnQueue.push(held);",
+    )
+    replace_once(
+        pg,
         "$('tRestart').addEventListener('click', restart);",
-        """$('tRestart').addEventListener('click', restart);
+        """$('tRestart').addEventListener('click', e => { e.currentTarget.blur(); restart(); });
 
-// IgnisOS v0.2: 3-language switcher (EN / RU / UK) for the demo page shell
+// Bench controls: PSU voltage, C245 tip resistance, voltage sag, joint load & safety faults
+document.querySelectorAll('.tools button, .bench button').forEach(b => {
+  b.addEventListener('click', () => b.blur());
+});
+document.querySelectorAll('[data-volts]').forEach(b => {
+  b.addEventListener('click', () => {
+    psuVoltsX10 = +b.dataset.volts;
+    document.querySelectorAll('[data-volts]').forEach(x => x.setAttribute('aria-pressed', x === b));
+  });
+});
+document.querySelectorAll('[data-res]').forEach(b => {
+  b.addEventListener('click', () => {
+    tipResX10 = +b.dataset.res;
+    document.querySelectorAll('[data-res]').forEach(x => x.setAttribute('aria-pressed', x === b));
+  });
+});
+function bindSimToggle(id, bit) {
+  $(id).addEventListener('click', () => {
+    simFlags ^= bit;
+    $(id).setAttribute('aria-pressed', (simFlags & bit) !== 0);
+  });
+}
+bindSimToggle('tBadR', 1);
+bindSimToggle('tOverheat', 2);
+bindSimToggle('tSag', 4);
+bindSimToggle('tShort', 8);
+$('tJoint').addEventListener('click', () => {
+  jointWatts = jointWatts ? 0 : 15;
+  $('tJoint').setAttribute('aria-pressed', jointWatts > 0);
+});
+
+// IgnisOS v0.3: 3-language switcher (EN / RU / UK) for the demo page shell
 const I18N = {
   en: {
-    sub: 'Custom IronOS-based firmware for FNIRSI HS-02A by banoku — real C++ screens compiled to WebAssembly. Double-click OK for P1/P2/P3 presets, hold ▼/▲ for CH224 V (Ready) or ±5W limit (Heating), hold ▼+▲ 2s for Soft OFF.',
+    sub: 'Custom IronOS-based firmware for FNIRSI HS-02A by banoku — real C++ screens compiled to WebAssembly. Double-click OK for P1/P2/P3, hold ▼/▲ for CH224 V (Ready) or ±5W (Heating), hold ▼+▲ 2s for Soft OFF.',
     down: '▼ Down', up: '▲ Up',
     tipOff: 'Pull the tip out', tipOn: 'Put the tip back',
     move: 'Move the iron', sndOn: 'Sound on', sndOff: 'Sound off', restart: 'Unplug and replug',
+    psu: 'Supply', tip: 'Tip C245', sim: 'Tests',
+    sag: 'Voltage sag', joint: 'Joint +15W', overheat: 'Overheat', badR: 'Bad contact Ω', short: 'Tip short',
     does: {
       0: ['<b>Press</b> cooler<br><b>Hold</b> CH224 V · <b>▼+▲ 2s</b> off', '<b>Press</b> hotter<br><b>Hold</b> CH224 V · <b>▼+▲ 2s</b> off', '<b>Press</b> heat/wake · <b>×2</b> P1-P3<br><b>Hold</b> menu'],
       1: ['<b>Press</b> cooler<br><b>Hold</b> -5W limit', '<b>Press</b> hotter<br><b>Hold</b> +5W limit', '<b>Press</b> stop · <b>×2</b> P1-P3<br><b>Hold</b> boost'],
@@ -1069,6 +1454,8 @@ const I18N = {
     down: '▼ Вниз', up: '▲ Вверх',
     tipOff: 'Вынуть жало', tipOn: 'Вставить жало',
     move: 'Встряхнуть', sndOn: 'Звук вкл', sndOff: 'Звук выкл', restart: 'Перезагрузить',
+    psu: 'Питание', tip: 'Жало C245', sim: 'Тесты',
+    sag: 'Просадка V', joint: 'Полигон +15W', overheat: 'Перегрев МК', badR: 'Контакт Ω', short: 'КЗ жала',
     does: {
       0: ['<b>Нажатие</b> ниже<br><b>Удерж.</b> CH224 V · <b>▼+▲ 2с</b> выкл', '<b>Нажатие</b> выше<br><b>Удерж.</b> CH224 V · <b>▼+▲ 2с</b> выкл', '<b>Наж.</b> нагрев/пуск · <b>×2</b> P1-P3<br><b>Удерж.</b> меню'],
       1: ['<b>Нажатие</b> ниже<br><b>Удерж.</b> -5W лимит', '<b>Нажатие</b> выше<br><b>Удерж.</b> +5W лимит', '<b>Наж.</b> стоп · <b>×2</b> P1-P3<br><b>Удерж.</b> boost'],
@@ -1082,6 +1469,8 @@ const I18N = {
     down: '▼ Вниз', up: '▲ Вгору',
     tipOff: 'Вийняти жало', tipOn: 'Вставити жало',
     move: 'Струснути', sndOn: 'Звук увімк', sndOff: 'Звук вимк', restart: 'Перезавантажити',
+    psu: 'Живлення', tip: 'Жало C245', sim: 'Тести',
+    sag: 'Просадка V', joint: 'Полігон +15W', overheat: 'Перегрів МК', badR: 'Контакт Ω', short: 'КЗ жала',
     does: {
       0: ['<b>Натиск</b> нижче<br><b>Утрим.</b> CH224 V · <b>▼+▲ 2с</b> вимк', '<b>Натиск</b> вище<br><b>Утрим.</b> CH224 V · <b>▼+▲ 2с</b> вимк', '<b>Нат.</b> нагрів/пуск · <b>×2</b> P1-P3<br><b>Утрим.</b> меню'],
       1: ['<b>Натиск</b> нижче<br><b>Утрим.</b> -5W ліміт', '<b>Натиск</b> вище<br><b>Утрим.</b> +5W ліміт', '<b>Нат.</b> стоп · <b>×2</b> P1-P3<br><b>Утрим.</b> boost'],
@@ -1102,6 +1491,14 @@ function applyDemoLang(code) {
   $('tMove').textContent = L.move;
   $('tSound').textContent = soundOn ? L.sndOn : L.sndOff;
   $('tRestart').textContent = L.restart;
+  $('lblPsu').textContent = L.psu;
+  $('lblTip').textContent = L.tip;
+  $('lblSim').textContent = L.sim;
+  $('tSag').textContent = L.sag;
+  $('tJoint').textContent = L.joint;
+  $('tOverheat').textContent = L.overheat;
+  $('tBadR').textContent = L.badR;
+  $('tShort').textContent = L.short;
   const does = DOES[shownMode] ?? ['', '', ''];
   $('dDown').innerHTML = does[0]; $('dUp').innerHTML = does[1]; $('dOk').innerHTML = does[2];
   document.querySelectorAll('#langBar button').forEach(b => {

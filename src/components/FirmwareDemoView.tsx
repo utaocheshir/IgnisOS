@@ -9,21 +9,21 @@ const COPY: Record<
 > = {
   en: {
     title: `Live C++ Firmware (${FW_VERSION})`,
-    desc: 'Exact compiled IgnisOS C++ UI running via WebAssembly — 8 color themes, full-color CJC & 100°C calibration, sound sequencer, button LED dimming, and Soft OFF.',
+    desc: 'Exact compiled IgnisOS C++ UI in WebAssembly — PSU/voltage, sag, overheat & contact fault tests, C245 tip selector, instant button queue, and realistic LED1/LED2 backlighting.',
     openFull: 'Open standalone',
     reload: 'Reload demo',
     note: 'Updated automatically on every GitHub Actions build (docs/demo/index.html).',
   },
   ru: {
     title: `Реальная C++ прошивка (${FW_VERSION})`,
-    desc: 'Точная копия актуальной IgnisOS в WebAssembly — 8 цветовых тем, цветные мастера CJC и 100°C, звуковой секвенсор, плавная подсветка кнопок и Soft OFF.',
+    desc: 'Точная копия IgnisOS в WebAssembly — выбор БП/напряжения, просадка, перегрев МК, контакт Ω и КЗ, выбор жала C245, мгновенный захват OK и реалистичная подсветка LED1/LED2.',
     openFull: 'Открыть отдельно',
     reload: 'Перезагрузить',
     note: 'Пересобирается автоматически при каждом пуше в GitHub Actions (docs/demo/index.html).',
   },
   uk: {
     title: `Реальна C++ прошивка (${FW_VERSION})`,
-    desc: 'Точна копія актуальної IgnisOS у WebAssembly — 8 колірних тем, кольорові майстри CJC та 100°C, звуковий секвенсор, плавна підсвітка кнопок і Soft OFF.',
+    desc: 'Точна копія IgnisOS у WebAssembly — вибір БЖ/напруги, просадка, перегрів МК, контакт Ω та КЗ, вибір жала C245, миттєве захоплення OK та реалістична підсвітка LED1/LED2.',
     openFull: 'Відкрити окремо',
     reload: 'Перезавантажити',
     note: 'Перезбирається автоматично при кожному пуші в GitHub Actions (docs/demo/index.html).',
@@ -102,7 +102,7 @@ export function FirmwareDemoView() {
           key={reloadKey}
           src={`./demo/index.html?v=${FW_VERSION}&r=${reloadKey}`}
           title={`IgnisOS ${FW_VERSION} WebAssembly Firmware Demo`}
-          className="w-full h-[640px] border-0 bg-[#0a0d12] block"
+          className="w-full h-[760px] border-0 bg-[#0a0d12] block"
           allow="autoplay"
         />
       </div>

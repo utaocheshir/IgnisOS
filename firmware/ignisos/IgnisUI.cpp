@@ -28,6 +28,7 @@ bool    ignisFaultLatched  = false;
 bool    ignisWaitOkActive  = false;
 bool    ignisSoftOffActive = false;
 
+static uint8_t    s_faultReason   = 0; // 1=overheat, 2=bad contact, 3=tip shorted
 static bool       s_shuttingDown  = false;
 static TickType_t s_shutdownStart = 0;
 
@@ -932,11 +933,20 @@ void ignisStepPowerLimit(bool up) {
 bool ignisCheckSafetyFault(void) {
   const uint16_t mcuC = getHandleTemperature(0) / 10;
   const uint8_t  limC = ignisGetOverheatLimitC();
-  if (mcuC >= limC) {
+  uint8_t        why  = 0;
+  if (isTipShorted()) {
+    why = 3;
+  } else if (getTipResistanceX10() >= 50) {
+    why = 2;
+  } else if (mcuC >= limC) {
+    why = 1;
+  }
+  if (why != 0) {
     setTipPWM(0, false);
     if (!ignisFaultLatched) {
       ignisPlaySound(IGNIS_SFX_FAULT);
     }
+    s_faultReason     = why;
     ignisFaultLatched = true;
     return true;
   }
@@ -947,8 +957,9 @@ bool ignisTryClearFault(void) {
   if (!ignisFaultLatched) return true;
   const uint16_t mcuC = getHandleTemperature(0) / 10;
   const uint8_t  limC = ignisGetOverheatLimitC();
-  if (mcuC + 5 > limC) return false;
+  if (isTipShorted() || getTipResistanceX10() >= 45 || mcuC + 5 > limC) return false;
   ignisFaultLatched = false;
+  s_faultReason     = 0;
   return true;
 }
 
@@ -1078,13 +1089,23 @@ void ignisDrawIdleScreen(TemperatureType_t tipTemp) {
     return;
   }
 
+  ignisCheckSafetyFault();
+
   if (ignisFaultLatched) {
     s_lightState = IGNIS_LS_FAULT;
     Display::setColorPalette(kFaultPalette);
     drawHeaderFrame(tr3("FAULT!", "ЗАЩИТА!", "ЗАХИСТ!"), kAccent);
     drawVoltageTop();
-    drawCentered(tr3("Board overheat", "Перегрев платы", "Перегрів плати"), 28, kInk);
-    drawCentered(tr3("Cool down & press OK", "Остудите и нажмите OK", "Остудіть і тисніть OK"), 46, kMuted);
+    if (s_faultReason == 3) {
+      drawCentered(tr3("Tip shorted!", "КЗ жала!", "КЗ жала!"), 28, kInk);
+      drawCentered(tr3("Check tip & press OK", "Проверьте жало и OK", "Перевірте жало і OK"), 46, kMuted);
+    } else if (s_faultReason == 2) {
+      drawCentered(tr3("Bad tip contact", "Плохой контакт", "Поганий контакт"), 28, kInk);
+      drawCentered(tr3("Check tip & press OK", "Проверьте жало и OK", "Перевірте жало і OK"), 46, kMuted);
+    } else {
+      drawCentered(tr3("Board overheat", "Перегрев платы", "Перегрів плати"), 28, kInk);
+      drawCentered(tr3("Cool down & press OK", "Остудите и нажмите OK", "Остудіть і тисніть OK"), 46, kMuted);
+    }
     return;
   }
 
