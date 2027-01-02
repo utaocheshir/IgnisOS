@@ -596,7 +596,7 @@ static TickType_t ignisHomePendingOkAt = 0;""",
         """  } else { // IgnisOS v0.1: hold < / > on Ready switches CH224K PD voltage + auto W limit
     ignisHomePendingOkAt = 0;
     const TickType_t now = xTaskGetTickCount();
-    if (repeatTimer == 0 || (int32_t)(now - repeatTimer) >= (TICKS_SECOND * 13 / 10)) {
+    if (repeatTimer == 0 || (int32_t)(now - repeatTimer) >= TICKS_SECOND) {
       repeatTimer = now | 1;
       ignisStepVoltage((buttons == BUTTON_B_LONG) != (getSettingValue(SettingsOptions::ReverseButtonTempChangeEnabled) != 0));
     }
@@ -1204,7 +1204,7 @@ static void publish() {
     <div id="langBar" style="display:flex;gap:4px">
       <button type="button" data-lang="en" style="padding:4px 8px;font-size:11px;border-radius:6px;border:1px solid #334155;background:#0f172a;color:#cbd5e1;cursor:pointer">EN</button>
       <button type="button" data-lang="ru" style="padding:4px 8px;font-size:11px;border-radius:6px;border:1px solid #334155;background:#0f172a;color:#cbd5e1;cursor:pointer">RU</button>
-      <button type="button" data-lang="uk" style="padding:4px 8px;font-size:11px;border-radius:6px;border:1px solid #334155;background:#0f172a;color:#cbd5e1;cursor:pointer">UK</button>
+      <button type="button" data-lang="uk" style="padding:4px 8px;font-size:11px;border-radius:6px;border:1px solid #334155;background:#0f172a;color:#cbd5e1;cursor:pointer">UA</button>
     </div>
   </div>
   <p class="sub" id="demoSub" style="margin:6px 0 14px">Custom IronOS-based firmware for FNIRSI HS-02A by banoku — real C++ screens compiled to WebAssembly. Double-click OK for P1/P2/P3, hold ▼/▲ for CH224 V (Ready) or ±5W (Heating), hold ▼+▲ 2s for Soft OFF.</p>""",

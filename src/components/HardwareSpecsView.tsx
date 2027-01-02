@@ -25,7 +25,7 @@ const BITMAP_FONTS = [
   {
     name: 'Pixuf (Erytau)',
     size: '8 px',
-    charset: 'RU / UK / BE / BG + Latin',
+    charset: 'RU / UA / BE / BG + Latin',
     note: 'Пропорциональный 8px пиксельный шрифт — чётко сидит на сетке без размытия, хорош для подсказок снизу.',
   },
   {

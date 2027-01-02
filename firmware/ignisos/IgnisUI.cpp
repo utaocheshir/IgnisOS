@@ -1492,7 +1492,7 @@ static void itemValue(uint8_t gid, char *buf) {
     buf[k]   = '\0';
     break;
   case 16: fmtOnOff(buf, ignisIsLowVoltageAllowed()); break;
-  case 17: copyStr(buf, ignisGetLang() == 1 ? "RU" : (ignisGetLang() == 2 ? "UK" : "EN")); break;
+  case 17: copyStr(buf, ignisGetLang() == 1 ? "RU" : (ignisGetLang() == 2 ? "UA" : "EN")); break;
   case 18: {
     const uint8_t t = ignisGetTheme();
     switch (t) {

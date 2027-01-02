@@ -73,7 +73,7 @@ export function FirmwareDemoView() {
                     : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                {code}
+                {code === 'uk' ? 'ua' : code}
               </button>
             ))}
           </div>
