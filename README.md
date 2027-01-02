@@ -7,7 +7,6 @@ Version: **v0.3** · Author: **banoku** · License: **GPL-3.0**
 
 > **[Open Live WebAssembly Emulator →](https://utaocheshir.github.io/IgnisOS/)** (`https://utaocheshir.github.io/IgnisOS/`)  
 > Standalone WASM firmware demo: `https://utaocheshir.github.io/IgnisOS/demo/`  
-> Release notes: [`RELEASE_v0.3.md`](RELEASE_v0.3.md)
 
 ## About This Repository
 
