@@ -3,61 +3,64 @@
 **English** | [Русский](README.ru.md) | [Українська](README.uk.md)
 
 **Custom IronOS-based firmware for FNIRSI HS-02A**  
-Version: **v0.1** · Author: **banoku** · License: **GPL-3.0**
+Version: **v0.3** · Author: **banoku** · License: **GPL-3.0**
 
-> **[Open Interactive Simulator →](https://utaocheshir.github.io/IgnisOS/)** (`https://utaocheshir.github.io/IgnisOS/`)  
-> Firmware WebAssembly demo (once `source/` is added): `https://utaocheshir.github.io/IgnisOS/demo/`
+> **[Open Live WebAssembly Emulator →](https://utaocheshir.github.io/IgnisOS/)** (`https://utaocheshir.github.io/IgnisOS/`)  
+> Standalone WASM firmware demo: `https://utaocheshir.github.io/IgnisOS/demo/`  
+> Release notes: [`RELEASE_v0.3.md`](RELEASE_v0.3.md)
 
 ## About This Repository
 
-This repository currently contains the **IgnisOS v0.1 interactive studio & browser simulator** (160×80 ST7735S preview, verified C++ patch specifications, hardware pinout & Ohm's law calculations, and GitHub templates).
+This repository hosts the **IgnisOS v0.3** standalone C++ UI layer (`firmware/ignisos/`), automated IronOS patcher (`scripts/apply_ignisos_patches.py`), and the web showcase hosting the exact compiled WebAssembly firmware demo (`docs/demo/index.html`).
 
-The GitHub Actions workflow (`.github/workflows/build.yml`) handles both setups automatically:
-- **Web simulator (`package.json`)**: builds this interactive studio into `docs/` for GitHub Pages (`/docs`).
-- **Firmware C++ build (`source/Makefile`)**: automatically activates once you add the firmware sources from a fork of [`coldjunction/IronOS-HS02A`](https://github.com/coldjunction/IronOS-HS02A) and builds `IgnisOS_v0.1_HS02A_firmware.bin` plus `docs/demo/index.html`.
+On every push to `main`, GitHub Actions (`.github/workflows/build.yml`):
+- Compiles the real **FNIRSI HS-02A** firmware binary (`IgnisOS_v0.3_HS02A_EN_firmware.bin` + `.hex`).
+- Compiles the exact same C++ UI sources into the browser WebAssembly demo (`docs/demo/index.html`) with live bench controls.
+- Publishes the web shell to GitHub Pages (`/docs`).
 
-## Highlights
+## What's in v0.3
 
-- **Bilingual UI (EN / RU)** using the built-in Cyrillic + Latin **Fusion Pixel 10px proportional** bitmap font with smooth **marquee scrolling** for long labels.
-- **Games removed** (`Hs02Blocks`, `Hs02Maze`, `Hs02Tune`) to free Flash/RAM inside the N32L403 (**104 KB Flash** / **24 KB RAM**).
-- **Grouped 5-category card menu** with 10×10 colored pixel pictograms: *Heating & Power*, *Sleep & Safety*, *UI & Controls*, *Calibration & Tips*, *System*.
-- **4 color card themes** (*Classic*, *Amber*, *Cyan*, *Contrast*), display rotation (Right / Left / Auto), and key swap (`<` `>`).
-- **Quick voltage trigger (`CH224K`)**: hold `<` or `>` on the **Ready** screen to step `9V / 12V / 15V / 20V` with automatic safe power limit matching (based on C245 tip resistance and PD current caps). *Note: 28V EPR is not supported by HS-02A hardware.*
+- **3 built-in UI languages (`EN / RU / UA`)** switchable directly in the settings menu, powered by the bundled **Fusion Pixel 10px proportional** bitmap font (Latin + Cyrillic, including Ukrainian `І Ї Є`).
+- **Games removed** (`Hs02Blocks`, `Hs02Maze`, `Hs02Tune`) to free Flash/RAM inside the N32L403 (**104 KB Flash / 24 KB RAM**).
+- **5-category card menu** with crisp 10×10 pixel icons: *Heating & Power*, *Sleep & Safety*, *UI & Controls*, *Calibration & Tips*, *System*.
+- **8 color card themes**: *Classic*, *Amber*, *Cyan*, *Contrast*, *Emerald*, *Crimson*, *Violet*, *Slate* — with corrected RGB565 palettes across menus, boot splash, and overlays.
+- **Full-color calibration wizards (`EN / RU / UA`)**: *Calibrate CJC* (including boot-time `CalibrateCJC`) and *Calibrate at 100°C (boiling water)*, plus *Voltage divider* and per-tip thermal offset (`-30..+30 °C`) across 6 C245 tip slots (`B / C2 / I / JS / KU / K`).
+- **Quick voltage trigger (`CH224K`)**: hold `<` or `>` on the **Ready** screen to step `9V / 12V / 15V / 20V` every **1.0 s** with automatic safe wattage matching for C245 tips. *28V EPR is not supported by HS-02A hardware.*
 - **Live power limit**: hold `<` or `>` while **Heating** to adjust max power (`5–100 W`, step `5 W`).
-- **Adaptive voltage-sag limiter**: smoothly steps down power if `VBUS` drops under load (`≥ 0.6 V` / `≥ 1.2 V`) and recovers gently when stable (`≤ 0.3 V`). Target temperature is **never artificially capped** at low voltages.
-- **3 Temperature Presets (`P1 / P2 / P3`)** via **double-click `OK`** on both *Ready* and *Heating* screens (configurable in menu).
-- **Hard safety cutoffs**: on bad tip contact (`Ω`) or board/MCU overheat, the heater turns **off immediately (`PWM = 0`)**, shows a red icon + alarm beep, and requires manual `OK` restart after clearing the fault.
-- **Persistent lock plaque** (`LOCKED` + padlock icon) while keys are locked via long `< + >`.
-- **Configurable start-up behavior**: *Wait OK* (stock-like) / *Ready screen* / *Auto-heat*.
-- **Calibrations preserved**: *Calibrate CJC*, *Calibrate at 100°C (boiling water)*, *Voltage divider*, plus 3 C245 tip offset slots (`K / BC2 / ILS`).
-- **Subtle monochrome LED animations** (`LED1` white `< >`, `LED2` `OK`), toggleable in menu.
-- **Power Pulse** keep-alive for power banks, auto-sleep + auto-shutdown, **Boot / Sleep / CRT Shutdown / No-Tip** animations, **Factory Reset**, and **About IgnisOS** screen.
+- **3 temperature presets (`P1 / P2 / P3`)** via **double-click `OK`** on both *Ready* and *Heating* screens (tightened ~143 ms window for snappier single clicks).
+- **Hard safety cutoffs (`PWM = 0`)**: immediate heater shutdown with localized fault screen & alarm buzzer on **board/MCU overheat**, **bad tip contact (`≥ 5.0 Ω`)**, or **shorted tip**, requiring manual `OK` reset after clearing the fault.
+- **Sound sequencer & realistic monochrome LEDs**: boot jingle, tactile key pulses, smooth breathing/cooling/alarm patterns for `LED1` (white `<` / `>`) and `LED2` (`OK`), button brightness `0–10`, and **Soft OFF** (hold `< + >` for 2 s, CRT fade-out animation, short `OK` to wake).
+- **Upgraded WebAssembly bench demo**: live `VBUS / TIP / PWR / MCU / LED` readout, PSU selector (`9–24 V`), C245 tip selector (`I / K / BC2`), voltage sag & `+15 W` joint load toggles, overheat / bad contact `Ω` / tip short fault triggers, zero-loss button event queue, and real monochrome `LED1` / `LED2` emulation.
 
 ## Controls
 
 | Screen | Action | Result |
 |---|---|---|
 | Ready | Short `<` / `>` | Target temperature ± step (default 5°C) |
-| Ready | Hold `<` / `>` | Switch CH224K voltage trigger (9/12/15/20V) + auto W |
-| Ready | Short `OK` | Start heating |
+| Ready | Hold `<` / `>` | Switch CH224K voltage (9/12/15/20V, every 1.0 s) + auto W |
+| Ready | Short `OK` | Start heating / wake from Soft OFF |
 | Ready | Double `OK` | Cycle preset `P1 → P2 → P3` |
 | Ready | Hold `OK` | Open Settings menu |
-| Ready / Heating | Hold `< + >` | Lock / unlock buttons |
+| Ready | Hold `< + >` (2 s) | Soft OFF (CRT animation, LEDs off) |
 | Heating | Short `<` / `>` | Target temperature ± step |
 | Heating | Hold `<` / `>` | Adjust power limit (±5 W) |
 | Heating | Short `OK` | Stop heating (back to Ready) |
 | Heating | Double `OK` | Cycle preset `P1 → P2 → P3` (keeps heating) |
 | Heating | Hold `OK` | Boost mode (while held) |
+| Heating | Hold `< + >` | Lock / unlock buttons |
+| Menu | `<` / `>` | Navigate / change value |
+| Menu | Short `OK` | Open / edit / save |
+| Menu | Hold `OK` | Back one level / exit |
 
 ## Flashing
 
 1. Unplug the soldering iron.
 2. Hold **OK** and connect the HS-02A to your PC via USB-C. A drive named `BOOTLOADER` will appear.
-3. Copy the firmware file (`IgnisOS_v0.1_HS02A_firmware.bin`, carrying the 16-byte bootloader header) onto that drive.
-4. On Linux, flush writes and unmount cleanly (`sync`) so the MSD bootloader does not hang on half-written data.
-5. The iron will reboot automatically into **IgnisOS v0.1**.
+3. Copy `IgnisOS_v0.3_HS02A_EN_firmware.bin` (contains all 3 UI languages: `EN / RU / UA`) onto that drive.
+4. On Linux, run `sync` before ejecting so the MSD bootloader does not hang on partial writes.
+5. The iron reboots automatically into **IgnisOS v0.3**.
 
-*Flash at your own risk. App starts at `0x08005800` (104 KB); FNIRSI factory settings page at `0x0801F800` is untouched.*
+*Flash at your own risk. Application starts at `0x08005800` (104 KB); FNIRSI factory calibration page at `0x0801F800` is untouched.*
 
 ## Credits & Sources
 

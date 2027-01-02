@@ -35,7 +35,7 @@ export function GitHubKitView() {
     <div className="space-y-6 animate-panel-fade">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight text-slate-100">
-          Пакет для GitHub: IgnisOS v0.1
+          Пакет для GitHub: IgnisOS v0.3
         </h1>
         <p className="text-sm text-slate-400 mt-1 max-w-3xl leading-relaxed">
           Готовые файлы для нового репозитория под GitHub Pages (<span className="font-mono text-slate-200">/docs</span>):
@@ -126,10 +126,10 @@ export function GitHubKitView() {
             Замените <span className="font-mono text-slate-200">&lt;your-username&gt;</span> и <span className="font-mono text-slate-200">&lt;repo&gt;</span> в <span className="font-mono text-slate-200">README.md / .ru.md / .uk.md</span> на ваш логин GitHub.
           </li>
           <li>
-            Добавьте <span className="font-mono text-slate-200">.github/workflows/build.yml</span> — при каждом пуше в <span className="font-mono text-slate-200">main</span> соберутся <span className="font-mono text-slate-200">IgnisOS_v0.1_HS02A_firmware.bin</span> и обновлённый <span className="font-mono text-slate-200">docs/demo/index.html</span> для GitHub Pages.
+            Добавьте <span className="font-mono text-slate-200">.github/workflows/build.yml</span> — при каждом пуше в <span className="font-mono text-slate-200">main</span> соберутся <span className="font-mono text-slate-200">IgnisOS_v0.3_HS02A_EN_firmware.bin</span> и обновлённый <span className="font-mono text-slate-200">docs/demo/index.html</span> для GitHub Pages.
           </li>
           <li>
-            Для выпуска релиза просто создайте тег <span className="font-mono text-slate-200">v0.1</span> — Actions автоматически прикрепит готовый <span className="font-mono text-slate-200">.bin</span> в Releases.
+            Для выпуска релиза создайте тег <span className="font-mono text-slate-200">v0.3</span> — Actions автоматически прикрепит готовый <span className="font-mono text-slate-200">.bin</span> в Releases, а описание можно скопировать из <span className="font-mono text-slate-200">RELEASE_v0.3.md</span>.
           </li>
         </ol>
       </section>

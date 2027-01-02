@@ -11,14 +11,14 @@ export interface FirmwarePatchBlock {
 export const FIRMWARE_PATCHES: FirmwarePatchBlock[] = [
   {
     id: 'branding-games',
-    title: '1. IgnisOS v0.1, удаление игр и сборка EN + RU',
+    title: '1. IgnisOS v0.3, удаление игр и языки EN / RU / UA',
     file: 'source/Makefile · source/Core/Threads/UI/logic/',
     summary:
-      'Закрепляем имя IgnisOS v0.1 (автор banoku), убираем Hs02Blocks / Hs02Maze / Hs02Tune и собираем EN + RU со встроенным кириллическим шрифтом Fusion Pixel 10px.',
+      'Закрепляем имя IgnisOS v0.3 (автор banoku), убираем Hs02Blocks / Hs02Maze / Hs02Tune и вшиваем EN / RU / UA со встроенным кириллическим шрифтом Fusion Pixel 10px.',
     language: 'diff',
     code: `# Branding в configuration.h / About:
 #define IGNISOS_NAME    "IgnisOS"
-#define IGNISOS_VERSION "v0.1"
+#define IGNISOS_VERSION "v0.3"
 #define IGNISOS_AUTHOR  "banoku"
 
 # Исключить из сборки (HS02_THEME_CARD):
@@ -66,7 +66,7 @@ bool hs02CanRestartAfterFault(uint16_t mcuTempC, uint16_t overheatLimitC, bool b
     title: '3. Двойной клик OK (пресеты P1 / P2 / P3) в Ready и Heating',
     file: 'HomeScreen.cpp · Soldering.cpp',
     summary:
-      'Удержание OK (>=420 мс) по-прежнему сразу открывает меню (Ready) или Boost (Heating). Короткое OK ждёт 250 мс: второй клик листает P1->P2->P3 без остановки нагрева, одиночный — запускает/останавливает нагрев.',
+      'Удержание OK (>=400 мс) по-прежнему сразу открывает меню (Ready) или Boost (Heating). Короткое OK ждёт ~143 мс (TICKS_SECOND / 7): второй клик листает P1->P2->P3 без остановки нагрева, одиночный — запускает/останавливает нагрев.',
     language: 'cpp',
     code: `static TickType_t pendingSingleOkAt = 0;
 static uint8_t    activePresetIdx   = 0;
@@ -83,13 +83,13 @@ void hs02TickPendingOk(bool isHeating) {
 
 // На BUTTON_OK_SHORT:
 if (pendingSingleOkAt != 0) {
-  // Второй клик в окне 250 мс -> переключаем пресет P1 -> P2 -> P3
+  // Второй клик в окне ~143 мс -> переключаем пресет P1 -> P2 -> P3
   pendingSingleOkAt = 0;
   activePresetIdx = (uint8_t)((activePresetIdx + 1) % 3);
   setSettingValue(SettingsOptions::SolderingTemp, presetsC[activePresetIdx]);
   hs02ShowOverlay(OVERLAY_PRESET);
 } else {
-  pendingSingleOkAt = xTaskGetTickCount() + 25 * TICKS_10MS;
+  pendingSingleOkAt = xTaskGetTickCount() + TICKS_SECOND / 7;
 }`,
     checkNote:
       'На BUTTON_OK_LONG сразу обнулять pendingSingleOkAt = 0, чтобы Boost/Menu никогда не запускались вместе с одиночным кликом.',
@@ -144,23 +144,23 @@ enum class IgnisStartupMode : uint8_t { WaitOk = 0, Ready = 1, AutoHeat = 2 };`,
 export const VERIFICATION_CHECKLIST = [
   {
     status: 'verified' as const,
-    item: 'Брендинг IgnisOS v0.1 (banoku), лицензия GPL-3.0 и кредиты источников',
+    item: 'Брендинг IgnisOS v0.3 (banoku), лицензия GPL-3.0 и кредиты источников',
     detail: 'Указаны Ralim/IronOS, coldjunction, bugparty, PanKleszcz, ok2cm, yakory777, Rashen2001',
   },
   {
     status: 'verified' as const,
     item: 'Кириллический шрифт Fusion Pixel 10px уже встроен в репозиторий',
-    detail: 'Translations/fonts/fusion-pixel-10px-proportional-hs02.bdf (U+0020..U+052F)',
+    detail: 'Translations/fonts/fusion-pixel-10px-proportional-hs02.bdf (EN / RU / UA)',
   },
   {
     status: 'verified' as const,
-    item: 'Таблица CH224K (CFG1 = 0): 9В(0/0), 12В(0/1), 15В(1/1), 20В(1/0)',
+    item: 'Таблица CH224K (CFG1 = 0): 9В(0/0), 12В(0/1), 15В(1/1), 20В(1/0), повтор 1.0 с',
     detail: 'Совпадает с Setup.cpp и даташитом CH224K',
   },
   {
     status: 'verified' as const,
     item: 'Жёсткое отключение нагрева при аварии + OK×2 пресеты без конфликта с Boost',
-    detail: 'Проверено в интерактивном симуляторе IgnisOS v0.1',
+    detail: 'Проверено в реальной C++ прошивке и WASM-демо IgnisOS v0.3',
   },
   {
     status: 'hardware' as const,
