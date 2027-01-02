@@ -686,9 +686,9 @@ static void drawRightColumn(TemperatureType_t target) {
   hdr[i++] = ' ';
   for (uint8_t j = 0; tip[j] && i < 15; ++j) hdr[i++] = tip[j];
   hdr[i] = '\0';
-  drawRight(hdr, 152, 21, kMuted);
+  drawRight(hdr, 152, 19, kMuted);
 
-  drawMedTemp(target, 152, 33, kAccent);
+  drawMedTemp(target, 152, 31, kAccent);
 
   uint16_t lim = getSettingValue(SettingsOptions::PowerLimit);
   if (lim == 0) lim = 100;
@@ -699,7 +699,7 @@ static void drawRightColumn(TemperatureType_t target) {
   m += fmtUnsigned(lim, mbuf + m);
   mbuf[m++] = 'W';
   mbuf[m]   = '\0';
-  drawRight(mbuf, 152, 50, kMuted);
+  drawRight(mbuf, 152, 52, kMuted);
 }
 
 static void drawHeaderFrame(const char *statusText, uint8_t accentColor) {
@@ -1132,9 +1132,9 @@ void ignisDrawIdleScreen(TemperatureType_t tipTemp) {
 
   Display::setColorPalette(hot ? th.heat : th.ready);
   drawHeaderFrame(hot ? tr3("HOT", "ГОРЯЧО", "ГАРЯЧЕ") : tr3("READY", "ГОТОВ", "ГОТОВО"), kAccent);
-  drawText("v0.3", 62, 7, kMuted, 98);
+  drawText("v0.3", 62, 6, kMuted, 98);
   drawVoltageTop();
-  drawBigTemp(disp, 11, 26, kInk);
+  drawBigTemp(disp, 6, 26, kInk);
   drawRightColumn(getSettingValue(SettingsOptions::SolderingTemp));
 
   uint32_t f1 = 0, f2 = 0, f3 = 0;
@@ -1173,7 +1173,7 @@ void ignisDrawSolderingScreen(bool boostModeOn) {
   }
 
   drawVoltageTop();
-  drawBigTemp(curTemp, 11, 26, kInk);
+  drawBigTemp(curTemp, 6, 26, kInk);
   drawRightColumn(tgtTemp);
   drawPowerBar(x10W);
   drawWattsFooter(x10W);
@@ -1181,8 +1181,11 @@ void ignisDrawSolderingScreen(bool boostModeOn) {
   // Persistent LOCK plaque while keys are locked (remains visible!)
   if (ignisKeysLocked && !overlayActive()) {
     drawRoundedCard(26, 25, 108, 22, kBg, kAccent);
-    drawLockIcon(35, 32, kAccent);
-    drawText(tr3("LOCKED", "ЗАБЛОК.", "ЗАБЛОК."), 47, 30, kInk, 128);
+    const char   *lt = tr3("LOCKED", "ЗАБЛОК.", "ЗАБЛОК.");
+    const uint8_t lw = measureText(lt);
+    const uint8_t lx = (uint8_t)((160 - (6 + 5 + lw)) / 2);
+    drawLockIcon(lx, 32, kAccent);
+    drawText(lt, (int16_t)(lx + 11), 30, kInk, 128);
   }
   drawActiveOverlay();
 }
@@ -1194,7 +1197,7 @@ void ignisDrawSleepScreen(TemperatureType_t tipTemp) {
   Display::setColorPalette(curTheme().sleep);
   drawHeaderFrame(tr3("SLEEP", "СОН", "СОН"), kAccent);
   drawVoltageTop();
-  drawBigTemp(tipTemp, 11, 26, kInk);
+  drawBigTemp(tipTemp, 6, 26, kInk);
 
   const uint8_t shift = ignisIsAnimOn() ? (uint8_t)((xTaskGetTickCount() / 220) % 6) : 0;
   drawText("Z", 112, (uint8_t)(28 - shift), kAccent, 152);
@@ -1683,14 +1686,14 @@ static void drawMenuFrame(void) {
     }
     const uint8_t vw   = measureText(val);
     const uint8_t maxW = (vw + tx + 16 < 152) ? (uint8_t)(152 - tx - vw - 4) : 40;
-    drawTextClipped(lbl, tx, ry + 1, maxW, isCur ? kInk : kMuted);
-    drawRight(val, 149, ry + 1, isCur ? kAccent : kMuted);
+    drawTextClipped(lbl, tx, ry, maxW, isCur ? kInk : kMuted);
+    drawRight(val, 149, ry, isCur ? kAccent : kMuted);
   }
 
   Display::fillRectColor(6, 63, 148, 1, kMuted);
-  drawText(s_editing ? "-/+" : "</>", 6, 66, kMuted, 36);
-  drawText(tr3("Hold:back", "Уд:назад", "Ут:назад"), 34, 66, kMuted, 98);
-  drawRight(s_editing ? tr3("OK save", "OK сохр.", "OK збер.") : (inCat ? tr3("OK edit", "OK изм.", "OK змін.") : tr3("OK open", "OK откр.", "OK відкр.")), 152, 66, kAccent);
+  drawText(s_editing ? "-/+" : "</>", 6, 65, kMuted, 36);
+  drawText(tr3("Hold:back", "Уд:назад", "Ут:назад"), 34, 65, kMuted, 98);
+  drawRight(s_editing ? tr3("OK save", "OK сохр.", "OK збер.") : (inCat ? tr3("OK edit", "OK изм.", "OK змін.") : tr3("OK open", "OK откр.", "OK відкр.")), 152, 65, kAccent);
 }
 
 static void drawResetConfirm(void) {
