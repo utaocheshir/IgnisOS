@@ -871,7 +871,7 @@ static TickType_t ignisSolderPendingOkAt = 0;""",
   case BUTTON_B_LONG:
   case BUTTON_F_LONG:
     ignisSolderPendingOkAt = 0;
-    if (repeatTimer == 0 || (int32_t)(xTaskGetTickCount() - repeatTimer) >= (TICKS_SECOND / 4)) {
+    if (repeatTimer == 0 || (int32_t)(xTaskGetTickCount() - repeatTimer) >= (TICKS_SECOND * 2 / 5)) { // 0.4 s per ±5 W step
       repeatTimer = xTaskGetTickCount() | 1;
       ignisStepPowerLimit((buttons == BUTTON_B_LONG) != (getSettingValue(SettingsOptions::ReverseButtonTempChangeEnabled) != 0));
     }

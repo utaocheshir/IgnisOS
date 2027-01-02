@@ -26,7 +26,7 @@ On every push to `main`, GitHub Actions (`.github/workflows/build.yml`):
 - **8 color card themes**: *Classic*, *Amber*, *Cyan*, *Contrast*, *Emerald*, *Crimson*, *Violet*, *Slate* — with corrected RGB565 palettes across menus, boot splash, and overlays.
 - **Full-color calibration wizards (`EN / RU / UA`)**: *Calibrate CJC* (including boot-time `CalibrateCJC`) and *Calibrate at 100°C (boiling water)*, plus *Voltage divider* and per-tip thermal offset (`-30..+30 °C`) across 6 C245 tip slots (`B / C2 / I / JS / KU / K`).
 - **Quick voltage trigger (`CH224K`)**: hold `<` or `>` on the **Ready** screen to step `9V / 12V / 15V / 20V` every **1.0 s** with automatic safe wattage matching for C245 tips. *28V EPR is not supported by HS-02A hardware.*
-- **Live power limit**: hold `<` or `>` while **Heating** to adjust max power (`5–100 W`, step `5 W`).
+- **Live power limit**: hold `<` or `>` while **Heating** to adjust max power (`5–100 W`, step `5 W` every **0.4 s**).
 - **3 temperature presets (`P1 / P2 / P3`)** via **double-click `OK`** on both *Ready* and *Heating* screens (tightened ~143 ms window for snappier single clicks).
 - **Hard safety cutoffs (`PWM = 0`)**: immediate heater shutdown with localized fault screen & alarm buzzer on **board/MCU overheat**, **bad tip contact (`≥ 5.0 Ω`)**, or **shorted tip**, requiring manual `OK` reset after clearing the fault.
 - **Sound sequencer & realistic monochrome LEDs**: boot jingle, tactile key pulses, smooth breathing/cooling/alarm patterns for `LED1` (white `<` / `>`) and `LED2` (`OK`), button brightness `0–10`, and **Soft OFF** (hold `< + >` for 2 s, CRT fade-out animation, short `OK` to wake).
